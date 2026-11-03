@@ -1064,6 +1064,47 @@ static Value builtin_splitlines(int argc, Value *args) {
     return list;
 }
 
+/* --- ord(s) ---
+ * Devuelve el codepoint Unicode del único carácter de `s`.
+ * `s` debe contener exactamente un codepoint (1..4 bytes). */
+static Value builtin_ord(int argc, Value *args) {
+    if (argc != 1)
+        error(current_eval_line, "ord() espera exactamente 1 argumento");
+    if (args[0].type != VAL_STRING)
+        error(current_eval_line, "ord() espera un string");
+    const char *s = args[0].data.sval;
+    if (!s || !*s)
+        error(current_eval_line, "ord() espera un string no vacío");
+    uint32_t cp;
+    size_t n = utf8_decode_cp(s, &cp);
+    if (s[n] != '\0')
+        error(current_eval_line,
+              "ord() espera exactamente 1 carácter, se recibió un string de varios");
+    if (cp <= (uint32_t)INT_MAX)
+        return val_int((int)cp);
+    return val_uint(cp);
+}
+
+/* --- chr(n) ---
+ * Devuelve el carácter Unicode cuyo codepoint es `n`.
+ * Rechaza surrogates (U+D800..U+DFFF) y codepoints > U+10FFFF. */
+static Value builtin_chr(int argc, Value *args) {
+    if (argc != 1)
+        error(current_eval_line, "chr() espera exactamente 1 argumento");
+    if (args[0].type != VAL_INT && args[0].type != VAL_UINT)
+        error(current_eval_line, "chr() espera un entero");
+    int64_t cp64;
+    if (!value_integer_to_i64(args[0], &cp64) || cp64 < 0 || cp64 > 0x10FFFF)
+        error(current_eval_line, "chr(): codepoint fuera de rango (0..0x10FFFF)");
+    uint32_t cp = (uint32_t)cp64;
+    if (cp >= 0xD800 && cp <= 0xDFFF)
+        error(current_eval_line, "chr(): codepoint en el rango de surrogates");
+    char buf[5];
+    size_t n = utf8_encode_cp(cp, buf);
+    buf[n] = '\0';
+    return val_string(buf);
+}
+
 void register_string_builtins(void) {
     func_register_builtin("head", builtin_head);
     func_register_builtin("tail", builtin_tail);
@@ -1085,4 +1126,6 @@ void register_string_builtins(void) {
     func_register_builtin("length", builtin_length);
     func_register_builtin("split", builtin_split);
     func_register_builtin("splitlines", builtin_splitlines);
+    func_register_builtin("ord", builtin_ord);
+    func_register_builtin("chr", builtin_chr);
 }
