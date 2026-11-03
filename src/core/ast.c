@@ -48,7 +48,9 @@ ImportModule *import_module_ref(ImportModule *module) {
 }
 
 void import_module_release(ImportModule *module) {
-    if (!module || --module->references != 0)
+    if (!module || module->references == 0)
+        return;
+    if (--module->references != 0)
         return;
     ImportModule **link = &import_modules;
     while (*link && *link != module)
