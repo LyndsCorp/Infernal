@@ -168,6 +168,7 @@ int main(int argc, char **argv) {
     // --- Procesar argumentos: --shell, -c y script ----------
     char *script_file = NULL;
     const char *code_string = NULL; // código inline pasado con -c
+    bool lint_only = false;         // --lint / --verify: parsear y no ejecutar
     int code_start_idx = -1;        // posición de "-c" en argv
     int script_idx = -1;            // posición real del script en argv
 
@@ -197,6 +198,11 @@ int main(int argc, char **argv) {
             }
             show_shell_info();
             return 0;
+        }
+
+        if (strcmp(argv[i], "--lint") == 0 || strcmp(argv[i], "--verify") == 0) {
+            lint_only = true;
+            continue;
         }
 
         if (strcmp(argv[i], "-c") == 0) {
@@ -397,6 +403,13 @@ int main(int argc, char **argv) {
 
         DEBUG_INFO("main: parse_block devolvió %d sentencias (stmts=%p)", program.count,
                    (void *)program.stmts);
+
+        /* --lint / --verify: solo validamos sintaxis, no ejecutamos. */
+        if (lint_only) {
+            nodelist_free(&program);
+            cleanup_all();
+            return 0;
+        }
 
         /* Ejecutar directamente con el evaluador (más estable que el compilador) */
         if (program.count > 0 && program.stmts != NULL) {
