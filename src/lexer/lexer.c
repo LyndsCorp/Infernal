@@ -38,6 +38,11 @@ static ArenaChunk *g_arena_head = NULL;
 static ArenaChunk *g_arena_current = NULL;
 static size_t g_arena_current_seq = 0;
 
+/* Capacidad reservada para source_lines. Se resetea al inicio de
+ * tokenize_file(), así que después de que esta retorne el valor es
+ * irrelevante para el llamador (nadie más añade líneas al array). */
+static int source_lines_cap = 0;
+
 #define ARENA_FIRST_CHUNK_SIZE (64u * 1024u)
 #define ARENA_GROW_CHUNK_SIZE (4u * 1024u * 1024u)
 
@@ -248,10 +253,15 @@ void tokenize_file(FILE *fp) {
         source_lines = NULL;
         source_line_count = 0;
     }
+    source_lines_cap = 0;
 
     while (getline(&line, &len, fp) != -1) {
         lineno++;
-        source_lines = infernal_realloc(source_lines, (source_line_count + 1) * sizeof(char *));
+        if (source_line_count >= source_lines_cap) {
+            source_lines_cap = source_lines_cap ? source_lines_cap * 2 : 64;
+            source_lines =
+                infernal_realloc(source_lines, (size_t)source_lines_cap * sizeof(char *));
+        }
         source_lines[source_line_count] = arena_strdup(line);
         size_t line_len = strlen(source_lines[source_line_count]);
         if (line_len > 0 && source_lines[source_line_count][line_len - 1] == '\n')
