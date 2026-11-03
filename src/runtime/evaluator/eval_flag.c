@@ -331,30 +331,50 @@ void exec_flags(ASTNode *node) {
 
         /* ──────────────────────────────────────────────────────────
          * 2. Clúster corto -abc -> -a -b -c.
+         *
+         * Solo para flags sin valor (--help|-h style): -xzv equivale
+         * a -x -z -v. Si un flag del clúster tiene var_name, no se
+         * puede combinar: el valor quedaría sin consumir y rompería
+         * la asignación. Tampoco se permite un flag desconocido en el
+         * clúster sin catch_all: antes se ignoraba en silencio y el
+         * usuario no se enteraba de que -q no hacía nada.
          * ────────────────────────────────────────────────────────── */
         if (arg[0] == '-' && arg[1] != '-' && arg[1] != '\0' && arg[2] != '\0') {
             for (int c = 1; arg[c]; c++) {
                 char sn[3] = {'-', arg[c], '\0'};
-                bool found = false;
+                FlagSpec *found_spec = NULL;
                 for (int s = 0; s < spec_count; s++) {
                     FlagSpec *spec = &specs[s];
                     if (spec->catch_all)
                         continue;
                     for (int n = 0; n < spec->name_count; n++) {
                         if (strcmp(sn, spec->names[n]) == 0) {
-                            if (spec->body_count > 0) {
-                                exec_flag_spec_impl(spec);
-                            }
-                            found = true;
+                            found_spec = spec;
                             break;
                         }
                     }
-                    if (found)
+                    if (found_spec)
                         break;
                 }
-                if (!found && catch_all) {
+                if (found_spec) {
+                    if (found_spec->var_name) {
+                        error(node->line,
+                              "El flag '%s' requiere un valor y no puede combinarse en "
+                              "un clúster.\n"
+                              "    Escríbelo por separado: '%s VALOR' o '%s=VALOR'.",
+                              sn, sn, sn);
+                    }
+                    if (found_spec->body_count > 0) {
+                        exec_flag_spec_impl(found_spec);
+                    }
+                } else if (catch_all) {
                     set_catch_all_var(sn);
                     exec_flag_spec_impl(catch_all);
+                } else {
+                    error(node->line,
+                          "Flag desconocido en el clúster '%s': '%s'.\n"
+                          "    Usa --help si está disponible para ver las opciones.",
+                          arg, sn);
                 }
             }
             handled[a] = true;
