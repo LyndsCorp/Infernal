@@ -169,6 +169,7 @@ int main(int argc, char **argv) {
     char *script_file = NULL;
     const char *code_string = NULL; // código inline pasado con -c
     int code_start_idx = -1;        // posición de "-c" en argv
+    int script_idx = -1;            // posición real del script en argv
 
     for (int i = 1; i < argc; i++) {
         if (strncmp(argv[i], "--shell=", 8) == 0) {
@@ -214,6 +215,7 @@ int main(int argc, char **argv) {
         // El primer argumento que NO empieza con '-' se toma como script
         if (argv[i][0] != '-') {
             script_file = argv[i];
+            script_idx = i;
             break;
         }
     }
@@ -255,6 +257,11 @@ int main(int argc, char **argv) {
     } else {
         script_argc = argc;
         script_argv = argv;
+        /* El script está en argv[script_idx]; sus args empiezan en
+         * script_idx + 1. Sin este ajuste, un --shell=/bin/bash
+         * delante del script dejaba flags_arg_index apuntando al
+         * propio script y el bloque flags(...) lo procesaba. */
+        flags_arg_index = script_idx + 1;
     }
 
     // --- Resolver directorio de trabajo --------------------
