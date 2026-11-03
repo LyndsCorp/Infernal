@@ -6,6 +6,7 @@
  */
 
 #include "eval_binop.h"
+#include "core/utf8.h"
 #include "core/value.h"
 #include "developer/debug.h"
 #include "eval_slice.h"
@@ -30,52 +31,6 @@
  * el comportamiento de stdlib/string.c para que -= y += operen sobre
  * caracteres humanos, no sobre bytes sueltos.
  */
-
-/* Cuenta cuántos caracteres UTF-8 hay en una cadena. */
-static size_t utf8_char_count(const char *s) {
-    size_t n = 0;
-    while (*s) {
-        const unsigned char *p = (const unsigned char *)s;
-        size_t width = 1;
-        if (*p < 0x80) {
-            width = 1;
-        } else if ((*p & 0xE0) == 0xC0 && p[1] && (p[1] & 0xC0) == 0x80) {
-            width = 2;
-        } else if ((*p & 0xF0) == 0xE0 && p[1] && p[2] && (p[1] & 0xC0) == 0x80 &&
-                   (p[2] & 0xC0) == 0x80) {
-            width = 3;
-        } else if ((*p & 0xF8) == 0xF0 && p[1] && p[2] && p[3] && (p[1] & 0xC0) == 0x80 &&
-                   (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80) {
-            width = 4;
-        }
-        s += width;
-        n++;
-    }
-    return n;
-}
-
-/* Avanza `n` caracteres UTF-8 y devuelve el puntero al byte correspondiente.
- * Si la cadena es más corta, devuelve el puntero al terminador nulo. */
-static const char *utf8_advance(const char *s, size_t n) {
-    while (*s && n > 0) {
-        const unsigned char *p = (const unsigned char *)s;
-        size_t width = 1;
-        if (*p < 0x80) {
-            width = 1;
-        } else if ((*p & 0xE0) == 0xC0 && p[1] && (p[1] & 0xC0) == 0x80) {
-            width = 2;
-        } else if ((*p & 0xF0) == 0xE0 && p[1] && p[2] && (p[1] & 0xC0) == 0x80 &&
-                   (p[2] & 0xC0) == 0x80) {
-            width = 3;
-        } else if ((*p & 0xF8) == 0xF0 && p[1] && p[2] && p[3] && (p[1] & 0xC0) == 0x80 &&
-                   (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80) {
-            width = 4;
-        }
-        s += width;
-        n--;
-    }
-    return s;
-}
 
 static bool value_is_numeric(Value v) {
     return v.type == VAL_INT || v.type == VAL_UINT || v.type == VAL_FLOAT || v.type == VAL_BOOL;
@@ -150,7 +105,7 @@ static void slice_to_remove_range(ASTNode *slice_node, int total, int *lo, int *
 /* Elimina el rango [lo, hi] (1-based, inclusivo) de un string UTF-8.
  * Devuelve un buffer malloc'd con el resultado. */
 static char *utf8_remove_range(const char *s, int lo, int hi, int line) {
-    size_t total = utf8_char_count(s);
+    size_t total = utf8_len(s);
     if (lo < 1)
         lo = 1;
     if (hi > (int)total)
@@ -184,7 +139,7 @@ static char *utf8_remove_range(const char *s, int lo, int hi, int line) {
 /* Inserta `to_insert` (debe tener exactamente 1 carácter UTF-8) en la
  * posición `pos` (1-based) del string `s`. Devuelve un buffer malloc'd. */
 static char *utf8_insert_at(const char *s, const char *to_insert, int pos, int line) {
-    size_t total = utf8_char_count(s);
+    size_t total = utf8_len(s);
     if (pos < 1)
         pos = 1;
     if (pos > (int)total + 1)
@@ -603,7 +558,7 @@ Value eval_binop(ASTNode *expr) {
 
         /* Rango/slice: texto -= [2:4], [*], [2*], etc. */
         if (right_node->kind == NODE_SLICE) {
-            size_t total_sz = utf8_char_count(left.data.sval);
+            size_t total_sz = utf8_len(left.data.sval);
             if (total_sz > (size_t)INT_MAX) {
                 value_free(&left);
                 error(expr->line, "El string es demasiado largo para aplicar slices");
@@ -659,7 +614,7 @@ Value eval_binop(ASTNode *expr) {
         }
 
         {
-            size_t total_sz = utf8_char_count(left.data.sval);
+            size_t total_sz = utf8_len(left.data.sval);
             if (idx < 1 || (size_t)idx > total_sz) {
                 value_free(&left);
                 error(expr->line, "Índice fuera de rango: %d. El string tiene %zu carácter(es).",
@@ -716,7 +671,7 @@ Value eval_binop(ASTNode *expr) {
                 index_val = resolve_reference(index_val, expr->line);
 
             /* El valor a insertar debe ser un string de exactamente 1 carácter. */
-            size_t ins_chars = utf8_char_count(base.data.sval);
+            size_t ins_chars = utf8_len(base.data.sval);
             if (ins_chars != 1) {
                 value_free(&base);
                 value_free(&index_val);

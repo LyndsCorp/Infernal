@@ -8,6 +8,7 @@
  */
 
 #include "string.h"
+#include "core/utf8.h"
 #include "core/value.h"
 #include "runtime/error.h"
 #include "runtime/globals.h"
@@ -21,110 +22,6 @@
 /* ================================================
  *  Ayudantes UTF-8
  * ================================================ */
-
-/* Decodifica un codepoint UTF-8 desde `p`. Devuelve los bytes consumidos.
- *
- * Decodificador estricto (RFC 3629): rechaza secuencias overlong,
- * surrogates (U+D800–U+DFFF) y codepoints > U+10FFFF. En cualquiera
- * de esos casos, o si la secuencia está truncada, se cae al fallback
- * Latin-1: se trata el byte como un codepoint U+0000–U+00FF y se
- * avanza 1 byte. Esto evita que, p. ej., "\xC0\x80" se decodifique
- * como NUL (truncando el string) o que "\xC0\xAF" se decodifique
- * como '/' cuando el emisor quería enviar bytes crudos. */
-static size_t utf8_decode_cp(const char *p, uint32_t *out_cp) {
-    const unsigned char *u = (const unsigned char *)p;
-    if (u[0] < 0x80) {
-        *out_cp = u[0];
-        return 1;
-    }
-
-    if ((u[0] & 0xE0) == 0xC0 && u[1] && (u[1] & 0xC0) == 0x80) {
-        uint32_t cp = ((uint32_t)(u[0] & 0x1F) << 6) | (u[1] & 0x3F);
-        if (cp >= 0x80) {
-            *out_cp = cp;
-            return 2;
-        } /* válido */
-    } else if ((u[0] & 0xF0) == 0xE0 && u[1] && u[2] && (u[1] & 0xC0) == 0x80 &&
-               (u[2] & 0xC0) == 0x80) {
-        uint32_t cp =
-            ((uint32_t)(u[0] & 0x0F) << 12) | ((uint32_t)(u[1] & 0x3F) << 6) | (u[2] & 0x3F);
-        if (cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF)) {
-            *out_cp = cp;
-            return 3; /* overlong + surrogates */
-        }
-    } else if ((u[0] & 0xF8) == 0xF0 && u[1] && u[2] && u[3] && (u[1] & 0xC0) == 0x80 &&
-               (u[2] & 0xC0) == 0x80 && (u[3] & 0xC0) == 0x80) {
-        uint32_t cp = ((uint32_t)(u[0] & 0x07) << 18) | ((uint32_t)(u[1] & 0x3F) << 12) |
-                      ((uint32_t)(u[2] & 0x3F) << 6) | (u[3] & 0x3F);
-        if (cp >= 0x10000 && cp <= 0x10FFFF) {
-            *out_cp = cp;
-            return 4; /* overlong + fuera de rango */
-        }
-    }
-    /* Fallback Latin-1: byte inválido o secuencia truncada. */
-    *out_cp = u[0];
-    return 1;
-}
-
-/* Codifica un codepoint UTF-8 en `out`. Devuelve los bytes escritos. */
-static size_t utf8_encode_cp(uint32_t cp, char out[4]) {
-    if (cp < 0x80) {
-        out[0] = (char)cp;
-        return 1;
-    }
-    if (cp < 0x800) {
-        out[0] = (char)(0xC0 | (cp >> 6));
-        out[1] = (char)(0x80 | (cp & 0x3F));
-        return 2;
-    }
-    if (cp < 0x10000) {
-        out[0] = (char)(0xE0 | (cp >> 12));
-        out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
-        out[2] = (char)(0x80 | (cp & 0x3F));
-        return 3;
-    }
-    out[0] = (char)(0xF0 | (cp >> 18));
-    out[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
-    out[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
-    out[3] = (char)(0x80 | (cp & 0x3F));
-    return 4;
-}
-
-/* ¿Es `cp` un codepoint con la propiedad Unicode White_Space=true?
- * Cubre ASCII, Latin-1 (NBSP, NEL) y los espacios "tipográficos"
- * (en/em/thin space, line/paragraph separator, etc.).
- * Referencia: https://www.unicode.org/Public/UCD/latest/ucd/PropList.txt */
-static bool utf8_is_space(uint32_t cp) {
-    return cp == 0x09 || cp == 0x0A || cp == 0x0B || cp == 0x0C || cp == 0x0D || cp == 0x20 ||
-           cp == 0x85 || cp == 0xA0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) ||
-           cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000;
-}
-
-/* Avanza al inicio del siguiente caracter UTF-8.
- * Delega en utf8_decode_cp para que la validación sea consistente:
- * las mismas secuencias inválidas que utf8_decode_cp rechaza son
- * también consumidas byte a byte aquí. */
-static const char *utf8_next(const char *p) {
-    if ((unsigned char)*p == 0)
-        return p;
-    uint32_t cp;
-    return p + utf8_decode_cp(p, &cp);
-}
-
-/* Cuenta codepoints UTF-8 (consistente con utf8_to_segments).
- * Nótese que "codepoint" != "grapheme cluster": "👨‍👩‍👧" cuenta 5
- * (ZWJ + 2 emoji + ZWJ + emoji + modificador), no 1. Contar
- * graphemes requeriría tablas de segmentación que aquí no usamos. */
-static size_t utf8_len(const char *s) {
-    if (!s)
-        return 0;
-    size_t n = 0;
-    while (*s) {
-        s = utf8_next(s);
-        n++;
-    }
-    return n;
-}
 
 /* Representa un caracter UTF-8 dentro de la cadena. */
 typedef struct {

@@ -8,6 +8,7 @@
  */
 
 #include "cut.h"
+#include "core/utf8.h"
 #include "core/value.h"
 #include "runtime/error.h"
 #include "runtime/globals.h"
@@ -22,21 +23,6 @@
 /* ================================================
  *  Ayudantes UTF‑8
  * ================================================ */
-
-/* --- devolver el inicio del siguiente caracter UTF-8 --- */
-static const char *utf8_next(const char *p) {
-    const unsigned char *u = (const unsigned char *)p;
-    if (u[0] < 0x80)
-        return p + 1;
-    if ((u[0] & 0xE0) == 0xC0 && u[1] && (u[1] & 0xC0) == 0x80)
-        return p + 2;
-    if ((u[0] & 0xF0) == 0xE0 && u[1] && u[2] && (u[1] & 0xC0) == 0x80 && (u[2] & 0xC0) == 0x80)
-        return p + 3;
-    if ((u[0] & 0xF8) == 0xF0 && u[1] && u[2] && u[3] && (u[1] & 0xC0) == 0x80 &&
-        (u[2] & 0xC0) == 0x80 && (u[3] & 0xC0) == 0x80)
-        return p + 4;
-    return p + 1;
-}
 
 /* --- representa un caracter UTF-8 dentro de la cadena --- */
 typedef struct {

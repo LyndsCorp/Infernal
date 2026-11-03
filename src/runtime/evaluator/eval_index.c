@@ -6,6 +6,7 @@
  */
 
 #include "eval_index.h"
+#include "core/utf8.h"
 #include "core/value.h"
 #include "eval_slice.h"
 #include "evaluator.h"
@@ -51,27 +52,16 @@ static void eval_index_error(Value *base, Value *idx, bool base_borrowed, int li
 }
 
 /* Devuelve el carácter UTF-8 de índice 1-based como string independiente.
- * Las secuencias malformadas se tratan byte a byte para no leer fuera de la
- * cadena ni devolver fragmentos de un carácter multibyte. */
+ * Usa utf8_decode_cp, así que las secuencias malformadas se tratan igual
+ * que en el resto del intérprete (fallback Latin-1). */
 static char *utf8_char_at(const char *s, size_t wanted, size_t *char_count) {
     size_t index = 0;
-    const unsigned char *p = (const unsigned char *)s;
+    const char *p = s;
 
     while (*p) {
-        const unsigned char *start = p;
-        size_t width = 1;
-        if (*p < 0x80) {
-            width = 1;
-        } else if ((*p & 0xE0) == 0xC0 && p[1] && (p[1] & 0xC0) == 0x80) {
-            width = 2;
-        } else if ((*p & 0xF0) == 0xE0 && p[1] && p[2] && (p[1] & 0xC0) == 0x80 &&
-                   (p[2] & 0xC0) == 0x80) {
-            width = 3;
-        } else if ((*p & 0xF8) == 0xF0 && p[1] && p[2] && p[3] && (p[1] & 0xC0) == 0x80 &&
-                   (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80) {
-            width = 4;
-        }
-
+        const char *start = p;
+        uint32_t cp;
+        size_t width = utf8_decode_cp(p, &cp);
         index++;
         if (index == wanted) {
             char *out = malloc(width + 1);

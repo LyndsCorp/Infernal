@@ -9,6 +9,7 @@
 
 #include "eval_stmt.h"
 #include "core/ast.h"
+#include "core/utf8.h"
 #include "core/value.h"
 #include "developer/debug.h"
 #include "eval_flag.h"
@@ -269,54 +270,17 @@ static bool forin_values_equal(Value a, Value b) {
  * colisiones de símbolos si algún día se unifican los translation units.
  */
 
-static size_t utf8_char_count_stmt(const char *s) {
-    size_t n = 0;
-    while (*s) {
-        unsigned char c = (unsigned char)*s;
-        if (c < 0x80)
-            s += 1;
-        else if ((c & 0xE0) == 0xC0)
-            s += 2;
-        else if ((c & 0xF0) == 0xE0)
-            s += 3;
-        else if ((c & 0xF8) == 0xF0)
-            s += 4;
-        else
-            s += 1;
-        n++;
-    }
-    return n;
-}
-
-static const char *utf8_advance_stmt(const char *s, size_t n) {
-    while (*s && n > 0) {
-        unsigned char c = (unsigned char)*s;
-        if (c < 0x80)
-            s += 1;
-        else if ((c & 0xE0) == 0xC0)
-            s += 2;
-        else if ((c & 0xF0) == 0xE0)
-            s += 3;
-        else if ((c & 0xF8) == 0xF0)
-            s += 4;
-        else
-            s += 1;
-        n--;
-    }
-    return s;
-}
-
 /* Sustituye el carácter en la posición `pos` (1-based) por `new_char`
  * (que debe tener exactamente 1 carácter UTF-8). Devuelve un buffer
  * malloc'd con el resultado. */
 static char *utf8_replace_char(const char *s, int pos, const char *new_char, int line) {
-    size_t total = utf8_char_count_stmt(s);
+    size_t total = utf8_len(s);
     if (pos < 1 || pos > (int)total) {
         error(line, "Índice fuera de rango. No se admiten índices de números negativos ni números "
                     "decimales.");
     }
-    const char *start_ptr = utf8_advance_stmt(s, (size_t)(pos - 1));
-    const char *end_ptr = utf8_advance_stmt(s, (size_t)pos);
+    const char *start_ptr = utf8_advance(s, (size_t)(pos - 1));
+    const char *end_ptr = utf8_advance(s, (size_t)pos);
     size_t prefix_len = (size_t)(start_ptr - s);
     size_t new_len = strlen(new_char);
     size_t suffix_len = strlen(end_ptr);
@@ -494,7 +458,7 @@ static void assign_nested_index(Value *var_value, ASTNode *lhs_index, Value new_
                       "(se recibió \'%s\').",
                       name, name, value_type_name(key_type));
             }
-            if (new_val.type != VAL_STRING || utf8_char_count_stmt(new_val.data.sval) != 1) {
+            if (new_val.type != VAL_STRING || utf8_len(new_val.data.sval) != 1) {
                 int idx_val = key.data.ival;
                 value_free(&key);
                 error(line, "No se puede hacer %s[%d] = ...: solo se admite 1 carácter.", name,
