@@ -251,16 +251,16 @@ static Value builtin_delvar(int argc, Value *args) {
         memcpy(&saved_env, &exception_env, sizeof(jmp_buf));
         int saved_raised = exception_raised;
 
-        char *base = NULL;
-        char **keys = NULL;
-        int key_count = 0;
+        char *volatile base = NULL;
+        char **volatile keys = NULL;
+        volatile int key_count = 0;
         int key_cap = 0;
 
         if (setjmp(exception_env) != 0) {
-            free(base);
+            free((void *)base);
             for (int i = 0; i < key_count; i++)
                 free(keys[i]);
-            free(keys);
+            free((void *)keys);
             memcpy(&exception_env, &saved_env, sizeof(jmp_buf));
             exception_raised = saved_raised;
             longjmp(exception_env, 1);
@@ -269,7 +269,7 @@ static Value builtin_delvar(int argc, Value *args) {
         base = malloc(base_len + 1);
         if (!base)
             error(current_eval_line, "delvar(): memoria insuficiente");
-        memcpy(base, name, base_len);
+        memcpy((void *)base, name, base_len);
         base[base_len] = '\0';
 
         if (constants_is_reserved(base))
@@ -313,7 +313,7 @@ static Value builtin_delvar(int argc, Value *args) {
 
             if (key_count >= key_cap) {
                 int new_cap = key_cap == 0 ? 4 : key_cap * 2;
-                char **tmp = realloc(keys, (size_t)new_cap * sizeof(char *));
+                char **tmp = realloc((void *)keys, (size_t)new_cap * sizeof(char *));
                 if (!tmp)
                     error(current_eval_line, "delvar(): memoria insuficiente");
                 keys = tmp;
@@ -375,10 +375,10 @@ static Value builtin_delvar(int argc, Value *args) {
 
         val_map_delete(container, keys[key_count - 1]);
 
-        free(base);
+        free((void *)base);
         for (int i = 0; i < key_count; i++)
             free(keys[i]);
-        free(keys);
+        free((void *)keys);
 
         memcpy(&exception_env, &saved_env, sizeof(jmp_buf));
         exception_raised = saved_raised;
