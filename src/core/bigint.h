@@ -16,8 +16,8 @@ typedef struct {
 InfernalBigInt bigint_zero(void);
 InfernalBigInt bigint_from_i64(int64_t value);
 InfernalBigInt bigint_from_u64(uint64_t value);
-bool bigint_parse(const char *text, InfernalBigInt *out);
-bool bigint_parse_hex(const char *text, InfernalBigInt *out);
+bool bigint_parse(const char *text, InfernalBigInt *out);       /* base 10 */
+bool bigint_parse_radix(const char *text, int base, InfernalBigInt *out); /* 2, 8, 10, 16 */
 bool bigint_add(InfernalBigInt a, InfernalBigInt b, InfernalBigInt *out);
 bool bigint_sub(InfernalBigInt a, InfernalBigInt b, InfernalBigInt *out);
 bool bigint_mul(InfernalBigInt a, InfernalBigInt b, InfernalBigInt *out);

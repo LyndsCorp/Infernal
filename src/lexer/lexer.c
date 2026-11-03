@@ -656,51 +656,77 @@ void tokenize_file(FILE *fp) {
 
             if (isdigit(*p) || (*p == '.' && isdigit(*(p + 1)))) {
                 char *start = p;
-                /* Hexadecimal: 0x... / 0X... seguido de al menos un
-                 * dígito hex. Si tras el prefijo no hay dígito hex
-                 * (p. ej. '0x' al final de línea, '0xg'), cae al
-                 * camino decimal: la '0' se tokeniza como número y
-                 * la 'x' como identificador, como antes. */
-                if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X') &&
-                    isxdigit((unsigned char)p[2])) {
-                    p += 2;
-                    while (isxdigit((unsigned char)*p))
-                        p++;
-                    size_t hlen = (size_t)(p - start);
-                    char *hlex = arena_strndup(start, hlen);
-                    if (!hlex)
-                        error(lineno, "Memoria insuficiente para número");
-                    Token ht = {TOK_NUMBER, hlex, lineno, start_col, (int)(p - line)};
-                    ts_add(ht);
-                    continue;
+
+                /* Prefijos de base explícita:
+                 *   0x/0X -> hex  [0-9a-fA-F_]
+                 *   0b/0B -> bin  [01_]
+                 *   0o/0O -> oct  [0-7_]
+                 * '_' se permite como separador visual. Si tras el
+                 * prefijo no hay ningún dígito válido (0x fin de línea,
+                 * 0xg, etc.), cae al camino decimal: '0' número, 'x'
+                 * identificador. */
+                if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X' || p[1] == 'b' ||
+                                    p[1] == 'B' || p[1] == 'o' || p[1] == 'O')) {
+                    char pfx = p[1];
+                    bool is_hex = (pfx == 'x' || pfx == 'X');
+                    bool is_bin = (pfx == 'b' || pfx == 'B');
+                    bool is_oct = (pfx == 'o' || pfx == 'O');
+                    char *q = p + 2;
+                    bool has_digit = false;
+                    while (*q == '_' || (is_hex && isxdigit((unsigned char)*q)) ||
+                           (is_bin && (*q == '0' || *q == '1')) ||
+                           (is_oct && *q >= '0' && *q <= '7')) {
+                        if (*q != '_')
+                            has_digit = true;
+                        q++;
+                    }
+                    if (has_digit) {
+                        size_t raw_len = (size_t)(q - start);
+                        char *raw = arena_strndup(start, raw_len);
+                        if (!raw)
+                            error(lineno, "Memoria insuficiente para número");
+                        size_t w = 0;
+                        for (size_t r = 0; r < raw_len; r++)
+                            if (raw[r] != '_')
+                                raw[w++] = raw[r];
+                        raw[w] = '\0';
+                        Token t = {TOK_NUMBER, raw, lineno, start_col, (int)(q - line)};
+                        ts_add(t);
+                        p = q;
+                        continue;
+                    }
                 }
-                while (isdigit(*p))
+
+                /* Decimal / float. '_' como separador visual en la
+                 * parte entera, fracción y exponente. Se elimina del
+                 * lexeme antes de crear el Token. */
+                while (isdigit((unsigned char)*p) || *p == '_')
                     p++;
-                if (*p == '.' && isdigit(*(p + 1))) {
+                if (*p == '.' && (isdigit((unsigned char)*(p + 1)) || *(p + 1) == '_')) {
                     p++;
-                    while (isdigit(*p))
+                    while (isdigit((unsigned char)*p) || *p == '_')
                         p++;
                 }
-                /* Notación científica: 1.5e2, 3E-4, 2.5e+10, 1.0e29.
-                 * Solo consume la 'e'/'E' si va seguida de un dígito
-                 * (o de un signo + un dígito). Así evitamos romper
-                 * identificadores como `error` cuando aparecen tras un
-                 * número, por ejemplo en `3error` (que sigue siendo un
-                 * error de sintaxis, pero no un error del lexer). */
                 if ((*p == 'e' || *p == 'E') &&
-                    (isdigit((unsigned char)*(p + 1)) ||
-                     ((*(p + 1) == '+' || *(p + 1) == '-') && isdigit((unsigned char)*(p + 2))))) {
-                    p++; /* consumir 'e' o 'E' */
+                    (isdigit((unsigned char)*(p + 1)) || *(p + 1) == '_' ||
+                     ((*(p + 1) == '+' || *(p + 1) == '-') &&
+                      (isdigit((unsigned char)*(p + 2)) || *(p + 2) == '_')))) {
+                    p++;
                     if (*p == '+' || *p == '-')
-                        p++; /* consumir signo */
-                    while (isdigit((unsigned char)*p))
+                        p++;
+                    while (isdigit((unsigned char)*p) || *p == '_')
                         p++;
                 }
-                size_t len = (size_t)(p - start);
-                char *lexeme = arena_strndup(start, len);
-                if (!lexeme)
+                size_t raw_len = (size_t)(p - start);
+                char *raw = arena_strndup(start, raw_len);
+                if (!raw)
                     error(lineno, "Memoria insuficiente para número");
-                Token t = {TOK_NUMBER, lexeme, lineno, start_col, (int)(p - line)};
+                size_t w = 0;
+                for (size_t r = 0; r < raw_len; r++)
+                    if (raw[r] != '_')
+                        raw[w++] = raw[r];
+                raw[w] = '\0';
+                Token t = {TOK_NUMBER, raw, lineno, start_col, (int)(p - line)};
                 ts_add(t);
                 continue;
             }

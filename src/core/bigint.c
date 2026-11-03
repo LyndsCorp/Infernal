@@ -232,54 +232,47 @@ bool bigint_pow(InfernalBigInt base, uint32_t exponent, InfernalBigInt *out) {
     return true;
 }
 
+bool bigint_parse_radix(const char *text, int base, InfernalBigInt *out);
+
 bool bigint_parse(const char *text, InfernalBigInt *out) {
-    if (!text || !*text || !out)
-        return false;
-    bool negative = false;
-    if (*text == '-' || *text == '+') {
-        negative = *text == '-';
-        ++text;
-    }
-    if (!*text)
-        return false;
-    *out = bigint_zero();
-    for (const char *p = text; *p; ++p) {
-        if (*p < '0' || *p > '9')
-            return false;
-        unsigned carry = (unsigned)(*p - '0');
-        size_t count = out->used;
-        size_t new_used = count;
-        for (size_t i = 0; i < count || carry; ++i) {
-            if (i == INFERNAL_INT_MAX_BYTES)
-                return false;
-            unsigned value = (unsigned)out->bytes[i] * 10u + carry;
-            out->bytes[i] = (uint8_t)value;
-            carry = value >> 8;
-            if (out->bytes[i])
-                new_used = i + 1;
-        }
-        out->used = (uint8_t)new_used;
-    }
-    out->negative = negative;
-    normalize(out);
-    return true;
+    return bigint_parse_radix(text, 10, out);
 }
 
-bool bigint_parse_hex(const char *text, InfernalBigInt *out) {
+bool bigint_parse_radix(const char *text, int base, InfernalBigInt *out) {
     if (!text || !*text || !out)
         return false;
+    if (base != 2 && base != 8 && base != 10 && base != 16)
+        return false;
+
     bool negative = false;
     if (*text == '-' || *text == '+') {
         negative = *text == '-';
         ++text;
     }
-    if (!(text[0] == '0' && (text[1] == 'x' || text[1] == 'X')))
-        return false;
-    text += 2;
+
+    /* Prefijo obligatorio en bases no decimales. Base 10 acepta tanto
+     * literales sin prefijo (1234) como con ceros a la izquierda (007). */
+    if (base == 16) {
+        if (!(text[0] == '0' && (text[1] == 'x' || text[1] == 'X')))
+            return false;
+        text += 2;
+    } else if (base == 2) {
+        if (!(text[0] == '0' && (text[1] == 'b' || text[1] == 'B')))
+            return false;
+        text += 2;
+    } else if (base == 8) {
+        if (!(text[0] == '0' && (text[1] == 'o' || text[1] == 'O')))
+            return false;
+        text += 2;
+    }
     if (!*text)
         return false;
+
     *out = bigint_zero();
+    bool any_digit = false;
     for (const char *p = text; *p; ++p) {
+        if (*p == '_')
+            continue;
         int digit;
         if (*p >= '0' && *p <= '9')
             digit = *p - '0';
@@ -289,13 +282,17 @@ bool bigint_parse_hex(const char *text, InfernalBigInt *out) {
             digit = *p - 'A' + 10;
         else
             return false;
+        if (digit >= base)
+            return false;
+        any_digit = true;
+
         unsigned carry = (unsigned)digit;
         size_t count = out->used;
         size_t new_used = count;
         for (size_t i = 0; i < count || carry; ++i) {
             if (i == INFERNAL_INT_MAX_BYTES)
                 return false;
-            unsigned value = (unsigned)out->bytes[i] * 16u + carry;
+            unsigned value = (unsigned)out->bytes[i] * (unsigned)base + carry;
             out->bytes[i] = (uint8_t)value;
             carry = value >> 8;
             if (out->bytes[i])
@@ -303,6 +300,8 @@ bool bigint_parse_hex(const char *text, InfernalBigInt *out) {
         }
         out->used = (uint8_t)new_used;
     }
+    if (!any_digit)
+        return false;
     out->negative = negative;
     normalize(out);
     return true;
