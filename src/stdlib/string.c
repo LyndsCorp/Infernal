@@ -973,6 +973,97 @@ static Value builtin_ends(int argc, Value *args) {
  *  Registro de funciones
  * ================================================ */
 
+/* --- split(s, sep) ---
+ * Divide `s` por el separador `sep`. Si `sep` es la cadena vacía,
+ * divide en caracteres (codepoints UTF-8). Si `s` es la cadena
+ * vacía y `sep` no lo es, devuelve [""] (misma semántica que
+ * Python). No admite separador de varios caracteres con la misma
+ * estructura que strstr(). */
+static Value builtin_split(int argc, Value *args) {
+    if (argc != 2)
+        error(current_eval_line, "split() espera exactamente 2 argumentos");
+    if (args[0].type != VAL_STRING)
+        error(current_eval_line, "split() espera un string como primer argumento");
+    if (args[1].type != VAL_STRING)
+        error(current_eval_line, "split() espera un string como segundo argumento");
+
+    const char *s = args[0].data.sval ? args[0].data.sval : "";
+    const char *sep = args[1].data.sval ? args[1].data.sval : "";
+
+    if (*sep == '\0') {
+        Value list = val_list_empty();
+        const char *p = s;
+        while (*p) {
+            const char *start = p;
+            uint32_t cp;
+            size_t n = utf8_decode_cp(p, &cp);
+            p += n;
+            char *piece = malloc(n + 1);
+            if (!piece)
+                error(current_eval_line, "memoria insuficiente en split");
+            memcpy(piece, start, n);
+            piece[n] = '\0';
+            val_list_append(&list, val_string(piece));
+            free(piece);
+        }
+        return list;
+    }
+
+    size_t sep_len = strlen(sep);
+    Value list = val_list_empty();
+    const char *p = s;
+    for (;;) {
+        const char *found = strstr(p, sep);
+        if (!found) {
+            val_list_append(&list, val_string(p));
+            break;
+        }
+        size_t len = (size_t)(found - p);
+        char *piece = malloc(len + 1);
+        if (!piece)
+            error(current_eval_line, "memoria insuficiente en split");
+        memcpy(piece, p, len);
+        piece[len] = '\0';
+        val_list_append(&list, val_string(piece));
+        free(piece);
+        p = found + sep_len;
+    }
+    return list;
+}
+
+/* --- splitlines(s) ---
+ * Divide `s` por saltos de línea. Acepta \n y \r\n (CRLF se
+ * trata como \n). La cadena vacía devuelve [] (Python). */
+static Value builtin_splitlines(int argc, Value *args) {
+    if (argc != 1)
+        error(current_eval_line, "splitlines() espera exactamente 1 argumento");
+    if (args[0].type != VAL_STRING)
+        error(current_eval_line, "splitlines() espera un string");
+
+    const char *s = args[0].data.sval ? args[0].data.sval : "";
+    Value list = val_list_empty();
+    const char *p = s;
+    while (*p) {
+        const char *eol = strchr(p, '\n');
+        const char *line_end = eol ? eol : p + strlen(p);
+        const char *line_start = p;
+        if (line_end > line_start && line_end[-1] == '\r')
+            line_end--;
+        size_t len = (size_t)(line_end - line_start);
+        char *line = malloc(len + 1);
+        if (!line)
+            error(current_eval_line, "memoria insuficiente en splitlines");
+        memcpy(line, line_start, len);
+        line[len] = '\0';
+        val_list_append(&list, val_string(line));
+        free(line);
+        if (!eol)
+            break;
+        p = eol + 1;
+    }
+    return list;
+}
+
 void register_string_builtins(void) {
     func_register_builtin("head", builtin_head);
     func_register_builtin("tail", builtin_tail);
@@ -992,4 +1083,6 @@ void register_string_builtins(void) {
     func_register_builtin("ends", builtin_ends);
     func_register_builtin("capitalize", builtin_capitalize);
     func_register_builtin("length", builtin_length);
+    func_register_builtin("split", builtin_split);
+    func_register_builtin("splitlines", builtin_splitlines);
 }
