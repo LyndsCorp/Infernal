@@ -181,7 +181,7 @@ char *extract_command_string(int line) {
     const char *src = source_lines[line - 1];
     const char *eq = strchr(src, '=');
     if (!eq)
-        return arena_strdup("");
+        return infernal_strdup("");
 
     const char *start = eq + 1;
     while (*start == ' ' || *start == '\t')
