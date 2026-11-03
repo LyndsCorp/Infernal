@@ -656,6 +656,24 @@ void tokenize_file(FILE *fp) {
 
             if (isdigit(*p) || (*p == '.' && isdigit(*(p + 1)))) {
                 char *start = p;
+                /* Hexadecimal: 0x... / 0X... seguido de al menos un
+                 * dígito hex. Si tras el prefijo no hay dígito hex
+                 * (p. ej. '0x' al final de línea, '0xg'), cae al
+                 * camino decimal: la '0' se tokeniza como número y
+                 * la 'x' como identificador, como antes. */
+                if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X') &&
+                    isxdigit((unsigned char)p[2])) {
+                    p += 2;
+                    while (isxdigit((unsigned char)*p))
+                        p++;
+                    size_t hlen = (size_t)(p - start);
+                    char *hlex = arena_strndup(start, hlen);
+                    if (!hlex)
+                        error(lineno, "Memoria insuficiente para número");
+                    Token ht = {TOK_NUMBER, hlex, lineno, start_col, (int)(p - line)};
+                    ts_add(ht);
+                    continue;
+                }
                 while (isdigit(*p))
                     p++;
                 if (*p == '.' && isdigit(*(p + 1))) {

@@ -52,7 +52,12 @@ static ASTNode *parse_bracket_on(ASTNode *base, int line);
 static int parse_int_literal(const char *text, int line, const char *context) {
     char *end = NULL;
     errno = 0;
-    long value = strtol(text, &end, 10);
+    int base = 10;
+    /* strtol con base 16 acepta el prefijo 0x/0X por sí mismo, así que
+     * basta con elegir la base y dejar que consuma todo. */
+    if (text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))
+        base = 16;
+    long value = strtol(text, &end, base);
     if (errno == ERANGE || end == text || *end != '\0' || value < INT_MIN || value > INT_MAX)
         error(line, "Número entero fuera de rango en %s (límite: %d..%d)", context, INT_MIN,
               INT_MAX);
@@ -477,7 +482,13 @@ ASTNode *parse_primary() {
     if (t.type == TOK_NUMBER) {
         ts_advance();
         ASTNode *n = node_create(NODE_LITERAL, t.line);
-        if (strchr(t.lexeme, '.') || strchr(t.lexeme, 'e') || strchr(t.lexeme, 'E')) {
+        /* Los literales hexadecimales empiezan por 0x/0X. Se comprueba
+         * ANTES del chequeo de 'e'/'E' para no confundir 0xEF (239) con
+         * un float por culpa del 'E' del dígito hex. */
+        bool is_hex_lit =
+            (t.lexeme[0] == '0' && (t.lexeme[1] == 'x' || t.lexeme[1] == 'X'));
+        if (!is_hex_lit &&
+            (strchr(t.lexeme, '.') || strchr(t.lexeme, 'e') || strchr(t.lexeme, 'E'))) {
             n->data.lit.type = TOK_FLOAT;
             char *end = NULL;
             errno = 0;
@@ -488,8 +499,11 @@ ASTNode *parse_primary() {
             n->data.lit.fval = fv;
         } else {
             InfernalBigInt integer;
-            if (!bigint_parse(t.lexeme, &integer))
-                error(t.line, "Número entero fuera del rango máximo de 64 bytes");
+            bool parsed = is_hex_lit ? bigint_parse_hex(t.lexeme, &integer)
+                                     : bigint_parse(t.lexeme, &integer);
+            if (!parsed)
+                error(t.line, "Número %s fuera del rango máximo de 64 bytes",
+                      is_hex_lit ? "hexadecimal" : "entero");
             if (bigint_fits_width(integer, 4, true)) {
                 n->data.lit.type = TOK_INT;
                 int64_t small = 0;
@@ -893,11 +907,20 @@ static ASTNode *parse_unary() {
     if (ts_match(TOK_MINUS)) {
         /* El signo forma parte del literal para poder admitir hasta 64 bytes. */
         Token next = ts_peek();
-        if (next.type == TOK_NUMBER && !strchr(next.lexeme, '.') && !strchr(next.lexeme, 'e') &&
-            !strchr(next.lexeme, 'E')) {
+        bool next_is_hex = (next.type == TOK_NUMBER && next.lexeme[0] == '0' &&
+                            (next.lexeme[1] == 'x' || next.lexeme[1] == 'X'));
+        bool next_is_int_lit =
+            (next.type == TOK_NUMBER &&
+             (next_is_hex ||
+              (!strchr(next.lexeme, '.') && !strchr(next.lexeme, 'e') &&
+               !strchr(next.lexeme, 'E'))));
+        if (next_is_int_lit) {
             InfernalBigInt integer;
-            if (!bigint_parse(next.lexeme, &integer))
-                error(next.line, "Número entero fuera del rango máximo de 64 bytes");
+            bool parsed = next_is_hex ? bigint_parse_hex(next.lexeme, &integer)
+                                      : bigint_parse(next.lexeme, &integer);
+            if (!parsed)
+                error(next.line, "Número %s fuera del rango máximo de 64 bytes",
+                      next_is_hex ? "hexadecimal" : "entero");
             integer.negative = !bigint_is_zero(integer);
             if (!bigint_min_width(integer, true))
                 error(next.line, "Literal negativo fuera del rango de int (máximo: 64 bytes)");

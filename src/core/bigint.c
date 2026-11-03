@@ -265,6 +265,49 @@ bool bigint_parse(const char *text, InfernalBigInt *out) {
     return true;
 }
 
+bool bigint_parse_hex(const char *text, InfernalBigInt *out) {
+    if (!text || !*text || !out)
+        return false;
+    bool negative = false;
+    if (*text == '-' || *text == '+') {
+        negative = *text == '-';
+        ++text;
+    }
+    if (!(text[0] == '0' && (text[1] == 'x' || text[1] == 'X')))
+        return false;
+    text += 2;
+    if (!*text)
+        return false;
+    *out = bigint_zero();
+    for (const char *p = text; *p; ++p) {
+        int digit;
+        if (*p >= '0' && *p <= '9')
+            digit = *p - '0';
+        else if (*p >= 'a' && *p <= 'f')
+            digit = *p - 'a' + 10;
+        else if (*p >= 'A' && *p <= 'F')
+            digit = *p - 'A' + 10;
+        else
+            return false;
+        unsigned carry = (unsigned)digit;
+        size_t count = out->used;
+        size_t new_used = count;
+        for (size_t i = 0; i < count || carry; ++i) {
+            if (i == INFERNAL_INT_MAX_BYTES)
+                return false;
+            unsigned value = (unsigned)out->bytes[i] * 16u + carry;
+            out->bytes[i] = (uint8_t)value;
+            carry = value >> 8;
+            if (out->bytes[i])
+                new_used = i + 1;
+        }
+        out->used = (uint8_t)new_used;
+    }
+    out->negative = negative;
+    normalize(out);
+    return true;
+}
+
 static size_t magnitude_bits(InfernalBigInt value) {
     if (value.used) {
         size_t i = value.used - 1;
