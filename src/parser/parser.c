@@ -72,19 +72,17 @@ static char *strip_quotes(const char *s) {
         return NULL;
     size_t len = strlen(s);
     if (len >= 2 && (s[0] == '"' || s[0] == '\'') && s[0] == s[len - 1]) {
-        char *result = malloc(len - 1);
-        if (!result)
-            return strdup(s);
+        char *result = infernal_malloc(len - 1);
         memcpy(result, s + 1, len - 2);
         result[len - 2] = '\0';
         return result;
     }
-    return strdup(s);
+    return infernal_strdup(s);
 }
 
 static char *extract_literal_command(int line) {
     char *raw = extract_command_string(line);
-    return raw ? raw : strdup("");
+    return raw ? raw : infernal_strdup("");
 }
 
 static char *clean_var_name(const char *raw) {
@@ -96,13 +94,13 @@ static char *clean_var_name(const char *raw) {
      * propio shell con SU entorno. En una expresión, '?nombre' es un
      * error (lo detecta eval_var en eval_literal.c). */
     if (raw[0] == '$') {
-        return strdup(raw + 1);
+        return infernal_strdup(raw + 1);
     }
-    return strdup(raw);
+    return infernal_strdup(raw);
 }
 
 /* Valida `name` y, si es inválido, lo libera antes de lanzar el error.
- * El nombre se crea con clean_var_name()/strdup() y se cede aquí;
+ * El nombre se crea con clean_var_name()/infernal_strdup() y se cede aquí;
  * en el camino válido el llamador sigue siendo el dueño. */
 static void validate_var_name(char *name, int line) {
     const char invalid[] = "@[](){}.?&";
@@ -744,7 +742,7 @@ ASTNode *parse_assignment_expr(int line) {
     }
 
     ASTNode *var_node = node_create(NODE_VAR, line);
-    var_node->data.var.name = strdup(varname);
+    var_node->data.var.name = infernal_strdup(varname);
     var_node->data.var.clone = false;
     ASTNode *binop = node_create(NODE_BINOP, line);
     binop->data.binop.left = var_node;
@@ -959,7 +957,7 @@ NodeList parse_block(const char *terminator) {
             ts_advance();
             if (ts_peek().type != TOK_IDENT)
                 error(t.line, "Se esperaba nombre de portal después de 'portal'");
-            char *portal_name = strdup(ts_advance().lexeme);
+            char *portal_name = infernal_strdup(ts_advance().lexeme);
             stmt = node_create(NODE_PORTAL, t.line);
             stmt->data.portal.name = portal_name;
             stmt->data.portal.is_local = false;
@@ -991,7 +989,7 @@ NodeList parse_block(const char *terminator) {
             while (ts_peek().type != TOK_NEWLINE && ts_peek().type != TOK_EOF) {
                 Token tok = ts_advance();
                 char *arg = (tok.type == TOK_STRING_LITERAL) ? strip_quotes(tok.lexeme)
-                                                             : strdup(tok.lexeme);
+                                                             : infernal_strdup(tok.lexeme);
                 args = infernal_realloc(args, (size_t)(argc + 1) * sizeof(char *));
                 args[argc++] = arg;
             }
@@ -1279,11 +1277,7 @@ NodeList parse_block(const char *terminator) {
             fi_block_nesting--;
 
             stmt = node_create(NODE_FOR, t.line);
-            stmt->data.for_stmt.var = strdup(varname);
-            if (!stmt->data.for_stmt.var) {
-                ast_free(stmt);
-                error(t.line, "No hay memoria para el nombre de variable del for");
-            }
+            stmt->data.for_stmt.var = infernal_strdup(varname);
             stmt->data.for_stmt.vtype = vtype;
             stmt->data.for_stmt.is_local = is_local;
             stmt->data.for_stmt.is_global = is_global;
@@ -1306,7 +1300,7 @@ NodeList parse_block(const char *terminator) {
                 stmt = NULL;
                 error(t.line, "Se esperaba nombre de función");
             }
-            stmt->data.func.name = strdup(ts_advance().lexeme);
+            stmt->data.func.name = infernal_strdup(ts_advance().lexeme);
             stmt->data.func.params = NULL;
             stmt->data.func.ptypes = NULL;
             stmt->data.func.param_count = 0;
@@ -1446,7 +1440,7 @@ NodeList parse_block(const char *terminator) {
         if (t.type == TOK_REPEAT) {
             ts_advance();
             if (ts_peek().type == TOK_IDENT) {
-                char *portal_name = strdup(ts_advance().lexeme);
+                char *portal_name = infernal_strdup(ts_advance().lexeme);
                 stmt = node_create(NODE_REPEAT, t.line);
                 stmt->data.repeat.portal_name = portal_name;
                 stmt->data.repeat.line_expr = NULL;
@@ -1484,7 +1478,7 @@ NodeList parse_block(const char *terminator) {
             if (nt.type == TOK_IDENT) {
                 /* Identificador desnudo: es SIEMPRE un nombre de módulo,
                  * aunque contenga '/' o '.' (p. ej. build/lava/ejemplo.lava). */
-                module_name = strdup(nt.lexeme);
+                module_name = infernal_strdup(nt.lexeme);
                 ts_advance();
                 if (embedded_find(module_name, &emb_data, &emb_size, NULL)) {
                     use_embedded = 1;
@@ -1492,7 +1486,7 @@ NodeList parse_block(const char *terminator) {
             } else if (nt.type == TOK_STRING_LITERAL) {
                 /* Entre comillas: es una ruta directa. */
                 ts_advance();
-                module_name = strdup(nt.lexeme);
+                module_name = infernal_strdup(nt.lexeme);
                 is_quoted_path = true;
             } else {
                 error(t.line, "Se esperaba nombre o ruta en import");
@@ -1510,7 +1504,7 @@ NodeList parse_block(const char *terminator) {
                     free(module_name);
                     error(t.line, "Se esperaba un alias después de 'as'");
                 }
-                module_alias = strdup(ts_advance().lexeme);
+                module_alias = infernal_strdup(ts_advance().lexeme);
                 if (!valid_module_alias(module_alias)) {
                     free(module_name);
                     free(module_alias);
@@ -1608,7 +1602,7 @@ NodeList parse_block(const char *terminator) {
 
                 module_cache_path = realpath(module_name, NULL);
                 if (!module_cache_path)
-                    module_cache_path = strdup(module_name);
+                    module_cache_path = infernal_strdup(module_name);
                 char module_prefix[PATH_MAX];
                 make_module_prefix(module_prefix, sizeof(module_prefix), module_name, module_alias);
                 ImportModule *cached = import_module_find(module_cache_path, module_prefix);
@@ -1633,7 +1627,7 @@ NodeList parse_block(const char *terminator) {
             else if (use_embedded) {
                 char embedded_key[PATH_MAX];
                 snprintf(embedded_key, sizeof(embedded_key), "<embedded:%s>", module_name);
-                module_cache_path = strdup(embedded_key);
+                module_cache_path = infernal_strdup(embedded_key);
                 char module_prefix[PATH_MAX];
                 make_module_prefix(module_prefix, sizeof(module_prefix), module_name, module_alias);
                 ImportModule *cached = import_module_find(module_cache_path, module_prefix);
@@ -1682,7 +1676,7 @@ NodeList parse_block(const char *terminator) {
                         fire_local[0] && access(fire_local, R_OK) == 0 ? fire_local : fire_global;
                     module_cache_path = realpath(fire_path, NULL);
                     if (!module_cache_path)
-                        module_cache_path = strdup(fire_path);
+                        module_cache_path = infernal_strdup(fire_path);
                     char module_prefix[PATH_MAX];
                     make_module_prefix(module_prefix, sizeof(module_prefix), module_name,
                                        module_alias);
@@ -1818,7 +1812,7 @@ NodeList parse_block(const char *terminator) {
                 char module_prefix[PATH_MAX];
                 make_module_prefix(module_prefix, sizeof(module_prefix), module_name, module_alias);
                 if (!module_cache_path) {
-                    module_cache_path = strdup(module_name);
+                    module_cache_path = infernal_strdup(module_name);
                     if (!module_cache_path)
                         error(t.line, "Memoria insuficiente para cachear el import '%s'",
                               module_name);
@@ -1918,7 +1912,7 @@ NodeList parse_block(const char *terminator) {
                 stmt = NULL;
                 error(t.line, "Se esperaba nombre de función después de 'global function'");
             }
-            stmt->data.func.name = strdup(ts_advance().lexeme);
+            stmt->data.func.name = infernal_strdup(ts_advance().lexeme);
             stmt->data.func.params = NULL;
             stmt->data.func.ptypes = NULL;
             stmt->data.func.param_count = 0;
@@ -2077,7 +2071,7 @@ NodeList parse_block(const char *terminator) {
                               tipo_str, vname, vname, vname, vname, vname, vname, tipo_str, vname);
                     }
                     ASTNode *base = node_create(NODE_VAR, t.line);
-                    base->data.var.name = strdup(vname);
+                    base->data.var.name = infernal_strdup(vname);
                     base->data.var.clone = false;
                     ASTNode *prev = base;
                     while (ts_peek().type == TOK_LBRACKET) {
@@ -2250,7 +2244,7 @@ NodeList parse_block(const char *terminator) {
                               tipo_str, vname, vname, vname, vname, vname, vname, tipo_str, vname);
                     }
                     ASTNode *base = node_create(NODE_VAR, t.line);
-                    base->data.var.name = strdup(vname);
+                    base->data.var.name = infernal_strdup(vname);
                     base->data.var.clone = false;
                     ASTNode *prev = base;
                     while (ts_peek().type == TOK_LBRACKET) {
@@ -2393,7 +2387,7 @@ NodeList parse_block(const char *terminator) {
                         while (base->kind == NODE_INDEX)
                             base = base->data.idx.list;
                         if (base->kind == NODE_VAR) {
-                            vname = strdup(base->data.var.name);
+                            vname = infernal_strdup(base->data.var.name);
                         }
                     }
                     if (!vname) {
@@ -2470,7 +2464,7 @@ NodeList parse_block(const char *terminator) {
                         while (base->kind == NODE_INDEX)
                             base = base->data.idx.list;
                         if (base->kind == NODE_VAR) {
-                            vname = strdup(base->data.var.name);
+                            vname = infernal_strdup(base->data.var.name);
                         }
                     }
                     if (!vname)

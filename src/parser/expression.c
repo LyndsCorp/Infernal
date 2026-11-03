@@ -30,9 +30,9 @@ static char *clean_var_name(const char *raw) {
      * propio shell con SU entorno. En una expresión, '?nombre' es un
      * error (lo detecta eval_var en eval_literal.c). */
     if (raw[0] == '$') {
-        return strdup(raw + 1);
+        return infernal_strdup(raw + 1);
     }
-    return strdup(raw);
+    return infernal_strdup(raw);
 }
 
 /* --- Prototipos de funciones estáticas internas --- */
@@ -328,7 +328,7 @@ static ASTNode *parse_map_literal(int line) {
         }
         ts_advance();
 
-        char *key_name = strdup(key.lexeme);
+        char *key_name = infernal_strdup(key.lexeme);
         if (!key_name)
             error(line, "Memoria insuficiente para clave de mapa");
 
@@ -532,7 +532,7 @@ ASTNode *parse_primary() {
         ts_advance();
         ASTNode *n = node_create(NODE_LITERAL, t.line);
         n->data.lit.type = TOK_STRING;
-        n->data.lit.payload.sval = strdup(t.lexeme);
+        n->data.lit.payload.sval = infernal_strdup(t.lexeme);
         while (ts_peek().type == TOK_LBRACKET) {
             Token lb = ts_advance();
             n = parse_bracket_on(n, lb.line);
@@ -550,7 +550,7 @@ ASTNode *parse_primary() {
         bool is_call = (ts.pos + 1 < ts.count && ts.tokens[ts.pos + 1].type == TOK_LPAREN);
         if (is_call) {
             ts_advance();
-            char *func_name = strdup(t.lexeme);
+            char *func_name = infernal_strdup(t.lexeme);
 
             ASTNode *n = node_create(NODE_CALL, t.line);
             n->data.call.name = func_name;
@@ -558,7 +558,7 @@ ASTNode *parse_primary() {
             n->data.call.args = NULL;
             n->data.call.resolved = NULL;
             n->data.call.module_prefix =
-                current_import_prefix ? strdup(current_import_prefix) : NULL;
+                current_import_prefix ? infernal_strdup(current_import_prefix) : NULL;
             ts_advance();       // consume '('
             ts_skip_newlines(); /* llamada multilínea: '\n' tras '(' */
 
