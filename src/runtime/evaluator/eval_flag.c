@@ -91,16 +91,17 @@ void exec_flag_spec_impl(FlagSpec *spec) {
 
     NodeList flag_body = parse_block(NULL);
 
-    /* Si exec_block() lanza un error via longjmp, liberamos el cuerpo
-     * parcial antes de re-lanzar. Sin esto, cada ejecución fallida del
-     * cuerpo de un flag deja sus nodos AST huérfanos hasta el final del
-     * proceso (importante cuando el error lo captura un try/catch). */
+    /* El AST del cuerpo del flag NO se libera aquí: si el cuerpo
+     * define funciones (`function foo() ... fi`), sus NODE_FUNC_DEF
+     * quedan registrados en func_table y pueden ser invocados más
+     * adelante. Liberar el AST las dejaría apuntando a memoria ya
+     * liberada (use-after-free). Se libera en ast_free_all() al
+     * terminar el proceso. */
     jmp_buf exec_env;
     memcpy(&exec_env, &exception_env, sizeof(jmp_buf));
     int exec_raised = exception_raised;
     if (setjmp(exception_env) != 0) {
         parser_set_fi_nesting(saved_fi_nesting);
-        nodelist_free(&flag_body);
         spec->body_tokens = saved_body_tokens;
         spec->body_count = saved_body_count;
         ts = saved_ts;
@@ -109,7 +110,6 @@ void exec_flag_spec_impl(FlagSpec *spec) {
         longjmp(exception_env, 1);
     }
     exec_block(&flag_body);
-    nodelist_free(&flag_body);
     memcpy(&exception_env, &exec_env, sizeof(jmp_buf));
     exception_raised = exec_raised;
 
