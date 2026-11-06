@@ -150,8 +150,7 @@ static char *shell_quote(const char *text);
 
 
 
-static char *expand_command_impl(const char *cmd, bool escape_for_shell) {
-    (void)escape_for_shell;
+static char *expand_command_impl(const char *cmd) {
     if (!cmd)
         return NULL;
 
@@ -167,13 +166,12 @@ static char *expand_command_impl(const char *cmd, bool escape_for_shell) {
     size_t len = 0;
     const char *p = cmd;
 
-    /* Seguimiento del contexto de comillas dentro del comando shell.
-     * Necesario para sustituir $var con el escape adecuado:
-     *   - dentro de "..."  ->  escape_inside_double_quotes (invisible)
-     *   - dentro de '...'  ->  escape_inside_single_quotes ('\'')
-     *   - fuera de comillas ->  shell_quote (o tal cual si es trivial)
-     * Sin esto, $var dentro de comillas dobles producia comillas
-     * simples visibles en el output, que era seguro pero feo. */
+    /* Seguimiento del contexto de comillas del comando shell. Se usa
+     * para respetar el estado de comillas al procesar backslashes:
+     * dentro de '...' no se interpreta la barra invertida, así que no
+     * se consume el siguiente carácter. El valor de una variable
+     * Infernal se sustituye tal cual, sin escaparlo: el usuario es
+     * responsable de citar correctamente si quiere preservar espacios. */
     bool in_single = false;
     bool in_double = false;
 
@@ -248,7 +246,7 @@ static char *expand_command_impl(const char *cmd, bool escape_for_shell) {
             continue;
         }
 
-        /* '$nombre' -> valor, escapado segun el contexto. */
+        /* '$nombre' -> valor de la variable Infernal. */
         if (p[0] == '$' && is_var_name_start((unsigned char)p[1])) {
             const char *start = p + 1;
             while (is_var_name_cont((unsigned char)*start))
@@ -313,9 +311,7 @@ static char *expand_command_impl(const char *cmd, bool escape_for_shell) {
     return tmp ? tmp : result;
 }
 
-char *expand_command(const char *cmd) { return expand_command_impl(cmd, false); }
-
-char *expand_command_for_shell(const char *cmd) { return expand_command_impl(cmd, true); }
+char *expand_command(const char *cmd) { return expand_command_impl(cmd); }
 
 /* --- Descompresión usando libz cargada dinámicamente --- */
 static unsigned char *gunzip_data(const unsigned char *compressed, size_t compressed_len,
@@ -786,7 +782,7 @@ int run_shell_command(const char *cmd) {
 int run_command_get_exit_code(const char *cmd) {
     if (!cmd)
         return -1;
-    char *expanded = expand_command_for_shell(cmd);
+    char *expanded = expand_command(cmd);
     if (!expanded)
         return -1;
 
