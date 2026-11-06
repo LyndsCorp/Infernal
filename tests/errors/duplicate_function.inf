@@ -1,0 +1,6 @@
+function foo()
+    return 1
+fi
+function foo()
+    return 2
+fi

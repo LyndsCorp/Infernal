@@ -50,8 +50,6 @@ for t in tests/cli/test_*.sh; do
         ok "$name"
     else
         bad "$name"
-        # Sin --verbose mostramos sólo un resumen compacto de la salida
-        # del test, para poder diagnosticar sin re-ejecutar.
         if [ "$VERBOSE" = "1" ]; then
             printf '%s\n' "$out" | sed 's/^/    /'
         else
