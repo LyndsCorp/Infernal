@@ -1,0 +1,14 @@
+uint a = 5
+uint b = 3
+print(a + b)
+print(a - b)
+uint c = 10
+uint d = 2
+print(c * d)
+print(c / d)
+print(c % b)
+
+define _UINT_NEGATIVE_ERROR false
+uint e = 1
+e -= 5
+print(e)

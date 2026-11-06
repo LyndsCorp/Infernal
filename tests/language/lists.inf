@@ -1,0 +1,9 @@
+list xs = [1, 2, 3]
+print(xs)
+xs += 4
+print(xs)
+print(xs[1])
+print(xs[4])
+print(xs - [2])
+print(xs - [2:3])
+print(xs - [*])

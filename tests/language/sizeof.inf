@@ -1,0 +1,5 @@
+print(sizeof(5))
+print(sizeof(true))
+print(sizeof("abc"))
+print(sizeof(0.0))
+print(sizeof([1, 2, 3]))

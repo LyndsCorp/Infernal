@@ -1,0 +1,11 @@
+function safe_div(int a, int b)
+    return a / b
+fi
+
+try
+    print(safe_div(10, 2))
+    print(safe_div(10, 0))
+catch
+    print("división capturada")
+fi
+print("fin")

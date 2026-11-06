@@ -1,0 +1,6 @@
+try
+    local x = 1 / 0
+    print("no debería")
+catch
+    print("capturado")
+fi

@@ -1,0 +1,8 @@
+print(length("hola"))
+print(length("café"))
+print(length("日本語"))
+print("café"[2])
+print(upper("café"))
+print(lower("CAFÉ"))
+print(reverse("abc"))
+print(trim("  hola  "))

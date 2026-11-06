@@ -1,0 +1,4 @@
+int x = 5
+if x then
+    print("hola")
+fi

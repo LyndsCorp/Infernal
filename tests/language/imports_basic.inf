@@ -1,0 +1,2 @@
+import "tests/fixtures/hello.fire" as h
+print(h.greet())

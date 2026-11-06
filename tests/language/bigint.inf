@@ -1,0 +1,8 @@
+int big = 100000000000000000000
+print(big)
+print(big + 1)
+print(big - 1)
+print(big * 2)
+uint ubig = 18446744073709551615
+print(ubig)
+print(ubig + 1)

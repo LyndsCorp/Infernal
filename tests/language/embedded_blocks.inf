@@ -1,0 +1,6 @@
+int x = 10
+int y = {
+    int tmp = $x * 2
+    return tmp + 1
+}
+print(y)

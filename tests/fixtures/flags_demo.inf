@@ -1,0 +1,7 @@
+flags (0,
+    --name = string nombre,
+    --verbose | -v { print("verbose") },
+    --help | -h { print("ayuda") }
+)
+
+print("nombre:", nombre)

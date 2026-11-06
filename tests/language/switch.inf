@@ -1,0 +1,12 @@
+int x = 2
+switch x
+case 1
+    print("uno")
+    break
+case 2
+    print("dos")
+    break
+default
+    print("otro")
+    break
+fi

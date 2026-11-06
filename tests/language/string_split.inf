@@ -1,0 +1,6 @@
+print(split("a,b,c", ","))
+print(split("a b c", " "))
+print(ord("A"))
+print(ord("ñ"))
+print(chr(65))
+print(chr(241))

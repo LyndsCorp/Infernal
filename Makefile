@@ -180,7 +180,7 @@ DEPS := $(ALL_OBJS:.o=.d)
 # --------------------------------------------------------------------
 # Reglas principales
 # --------------------------------------------------------------------
-.PHONY: all check-tools check-ffi clean clean-lava help test sanitize \
+.PHONY: all check-tools check-ffi clean clean-lava help test hardtest sanitize \
         debug release config install install-all install-lava install-release \
         uninstall uninstall-all uninstall-lava re rerelease lava min minrelease
 
@@ -511,6 +511,7 @@ help:
 	@printf "  $(GREEN)clean-lava$(RESET) : elimina solo los módulos Lava dev (build/lava/)\n"
 	@printf "  $(GREEN)config$(RESET)     : crea o edita los metadatos (VERSION, HELP, WELCOME, EDITION)\n"
 	@printf "  $(GREEN)test$(RESET)       : compila Infernal si es necesario y ejecuta los demos uno por uno\n"
+	@printf "  $(GREEN)hardtest$(RESET)   : compila y ejecuta unitarios, CLI, lenguaje, errores y demos\n"
 	@printf "  $(GREEN)sanitize$(RESET)   : compila Infernal con AddressSanitizer y UBSan\n"
 	@printf "  $(GREEN)lava$(RESET)       : compila solo las librerías Lava de desarrollo (lava/*.c -> build/lava/*.lava)\n"
 	@printf "  $(GREEN)re$(RESET)         : 'clean' + 'all'\n"
@@ -552,6 +553,9 @@ test: $(TARGET)
 		printf "$(CYAN)[TEST]$(RESET) $$file\n"; \
 		TERM=$${TERM:-xterm} SHELL=$${SHELL:-/bin/sh} ./$(TARGET) $$file || exit 1; \
 	done
+
+hardtest: $(TARGET)
+	@bash tests/run_tests.sh
 
 sanitize:
 	$(MAKE) clean
