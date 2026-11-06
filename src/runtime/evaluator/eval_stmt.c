@@ -1032,11 +1032,24 @@ void exec_stmt(ASTNode *stmt) {
 
         cond = eval_expr(cond_node);
 
-        /* Unificamos el chequeo de condiciones con while y for:
-         * se acepta cualquier valor truthy (int != 0, string no vacío,
-         * lista/mapa no vacíos, bool). Un valor void (función sin
-         * return) se trata como falso, igual que en while/for. */
-        bool truthy = val_is_truthy(cond);
+        /* La condición de un 'if' debe ser estrictamente bool. Un
+         * valor void (función sin return) se trata como falso y NO
+         * es un error. Cualquier otro tipo (int, string, list, map…)
+         * es un error de tipo, igual que antes de la relajación. */
+        bool truthy;
+        if (cond.type == VAL_VOID) {
+            truthy = false;
+        } else if (cond.type != VAL_BOOL) {
+            const char *tname = value_type_name(cond.type);
+            value_free(&cond);
+            error(stmt->line,
+                  "La condición de un 'if' debe ser bool (true/false), "
+                  "pero se recibió un valor de tipo '%s'.\n"
+                  "   - Si quieres comparar un valor, usa una comparación explícita:  ==, !=, <, >, <=, >=.\n",
+                  tname);
+        } else {
+            truthy = cond.data.bval;
+        }
         value_free(&cond);
 
         if (truthy) {
