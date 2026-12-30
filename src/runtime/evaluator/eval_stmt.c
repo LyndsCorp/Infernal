@@ -1388,7 +1388,7 @@ void exec_stmt(ASTNode *stmt) {
 
     case NODE_FOR_IN: {
         Value volatile iterable = val_make_null();
-        bool borrowed_list = false;
+        volatile bool borrowed_list = false;
         const char *volatile live_var_name = NULL;
         ASTNode *list_expr = stmt->data.for_in.list_expr;
         if (list_expr && list_expr->kind == NODE_VAR) {
