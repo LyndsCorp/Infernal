@@ -25,9 +25,48 @@
 # --------------------------------------------------------------------
 CC       := gcc
 
-# libffi: sin pkg-config. Se pueden sobrescribir desde el entorno o la línea de comandos.
-FFI_CFLAGS ?=
-FFI_LIBS   ?= -lffi
+# --------------------------------------------------------------------
+# libffi: detección automática de cabeceras y biblioteca.
+#
+# Orden de búsqueda (gana el primero que encuentre ffi.h / libffi):
+#   1. FFI_CFLAGS / FFI_LIBS del entorno o de la línea de comandos
+#   2. Prefijos de $CMAKE_PREFIX_PATH (separados por ':') y $HOME
+#      busca include/ffi.h y lib/libffi.{so,a} (también lib64 y multiarch)
+#   3. Rutas del sistema: /usr/local, /usr, /opt/local
+#   4. pkg-config libffi
+#   5. Fallback: -lffi sin rutas extra
+#
+# Ejemplos:
+#   CMAKE_PREFIX_PATH=/opt/mis-libs make
+#   make FFI_CFLAGS=-I/opt/ffi/include FFI_LIBS="-L/opt/ffi/lib -lffi"
+#   make ffi-info      (muestra lo detectado)
+# --------------------------------------------------------------------
+MULTIARCH    := $(shell $(CC) -print-multiarch 2>/dev/null)
+FFI_PREFIXES := $(subst :, ,$(CMAKE_PREFIX_PATH)) $(HOME) /usr/local /usr /opt/local
+
+FFI_HDR := $(firstword $(foreach p,$(FFI_PREFIXES),\
+             $(wildcard $(p)/include/ffi.h) $(wildcard $(p)/include/$(MULTIARCH)/ffi.h)))
+FFI_HDR_DIR := $(patsubst %/ffi.h,%,$(FFI_HDR))
+
+FFI_LIB := $(firstword $(foreach p,$(FFI_PREFIXES),\
+             $(wildcard $(p)/lib/libffi.so $(p)/lib/libffi.a \
+                        $(p)/lib64/libffi.so $(p)/lib64/libffi.a \
+                        $(p)/lib/$(MULTIARCH)/libffi.so $(p)/lib/$(MULTIARCH)/libffi.a)))
+FFI_LIB_DIR := $(patsubst %/libffi.so,%,$(patsubst %/libffi.a,%,$(FFI_LIB)))
+
+# Solo añadimos -I/-L/rpath cuando la ruta no es de sistema (gcc ya las conoce)
+FFI_SYS_HDR := $(filter /usr/include% /usr/local/include%,$(FFI_HDR_DIR))
+FFI_SYS_LIB := $(filter /usr/lib% /usr/local/lib% /lib% /usr/lib64%,$(FFI_LIB_DIR))
+FFI_DET_CFLAGS := $(if $(FFI_HDR_DIR),$(if $(FFI_SYS_HDR),,-I$(FFI_HDR_DIR)))
+FFI_DET_LIBS   := $(if $(FFI_LIB_DIR),$(if $(FFI_SYS_LIB),,-L$(FFI_LIB_DIR) -Wl,-rpath,$(FFI_LIB_DIR))) -lffi
+
+FFI_PKG_OK := $(shell pkg-config --exists libffi 2>/dev/null && echo 1)
+
+FFI_CFLAGS_DEF := $(if $(FFI_HDR_DIR),$(FFI_DET_CFLAGS),$(if $(FFI_PKG_OK),$(shell pkg-config --cflags libffi 2>/dev/null)))
+FFI_LIBS_DEF   := $(if $(FFI_LIB_DIR),$(FFI_DET_LIBS),$(if $(FFI_PKG_OK),$(shell pkg-config --libs libffi 2>/dev/null),-lffi))
+
+FFI_CFLAGS ?= $(FFI_CFLAGS_DEF)
+FFI_LIBS   ?= $(FFI_LIBS_DEF)
 
 # Por defecto: con debug info, sin logs
 CFLAGS   := -Wall -Wextra -g -std=c11 -D_GNU_SOURCE $(FFI_CFLAGS)
@@ -182,7 +221,7 @@ DEPS := $(ALL_OBJS:.o=.d)
 # --------------------------------------------------------------------
 .PHONY: all check-tools check-ffi clean clean-lava help test hardtest sanitize \
         debug release config install install-all install-lava install-release \
-        uninstall uninstall-all uninstall-lava re rerelease lava min minrelease
+        uninstall uninstall-all uninstall-lava re rerelease lava min minrelease ffi-info
 
 all: check-tools check-ffi $(TARGET)
 
@@ -231,9 +270,17 @@ check-ffi:
 		printf "$(RED)FALTA$(RESET)\n"; \
 		printf "$(RED)Error: Infernal necesita libffi con sus cabeceras de desarrollo (ffi.h) y biblioteca enlazable.$(RESET)\n"; \
 		printf "$(RED)Instálalo con el paquete de desarrollo de libffi de tu distribución.$(RESET)\n"; \
-		printf "$(YELLOW)Si libffi está en una ruta no estándar, exporta FFI_CFLAGS y FFI_LIBS.$(RESET)\n"; \
+		printf "$(YELLOW)Si libffi está en una ruta no estándar, define CMAKE_PREFIX_PATH o FFI_CFLAGS/FFI_LIBS (make ffi-info muestra lo detectado).$(RESET)\n"; \
 		exit 1; \
 	fi
+
+ffi-info:
+	@echo "CMAKE_PREFIX_PATH = $(CMAKE_PREFIX_PATH)"
+	@echo "Cabeceras ffi.h:   $(if $(FFI_HDR),$(FFI_HDR),no encontradas en los prefijos)"
+	@echo "Biblioteca libffi: $(if $(FFI_LIB),$(FFI_LIB),no encontrada en los prefijos)"
+	@echo "pkg-config libffi: $(if $(FFI_PKG_OK),sí,no)"
+	@echo "FFI_CFLAGS = $(FFI_CFLAGS)"
+	@echo "FFI_LIBS   = $(FFI_LIBS)"
 
 debug:
 	$(MAKE) CFLAGS='$(CFLAGS) -DDEBUG'
@@ -509,6 +556,7 @@ help:
 	@printf "  $(GREEN)minrelease$(RESET) : igual que 'release' pero sin las Lava embebidas\n"
 	@printf "  $(GREEN)clean$(RESET)      : elimina objetos (build/) y el ejecutable (infernal) (no toca config/)\n"
 	@printf "  $(GREEN)clean-lava$(RESET) : elimina solo los módulos Lava dev (build/lava/)\n"
+	@printf "  $(GREEN)ffi-info$(RESET)   : muestra las rutas de libffi detectadas\n"
 	@printf "  $(GREEN)config$(RESET)     : crea o edita los metadatos (VERSION, HELP, WELCOME, EDITION)\n"
 	@printf "  $(GREEN)test$(RESET)       : compila Infernal si es necesario y ejecuta los demos uno por uno\n"
 	@printf "  $(GREEN)hardtest$(RESET)   : compila y ejecuta unitarios, CLI, lenguaje, errores y demos\n"
