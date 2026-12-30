@@ -1,16 +1,15 @@
 Aro Infernal - lenguaje de programación inspirado en Bash + Lua + Python.
 Infernal es el intérprete.
 
-Uso:
-  infernal <script.inf> [flags...]
-
 Opciones:
-  --help       Muestra esta ayuda.
-  --version    Muestra la versión del intérprete.
-  --edition    Muestra la edición del intérprete.
+  --help             Muestra esta ayuda.
+  --version          Muestra la versión del intérprete.
+  --edition          Muestra la edición del intérprete.
+  --lint, --verify   Comprueba el script sin ejecutarlo.
 
-  -c "código"  Ejecuta el código entre comillas con Infernal.
-  --shell      Muestra el shell configurado para Infernal.
+  -c "código"        Ejecuta el código entre comillas con Infernal.
+  --shell            Muestra la configuración del shell de Infernal.
+  --shell <ruta>     Usa <ruta> como shell en esta ejecución (también --shell=<ruta>).
 
 Sin argumentos muestra el mensaje de bienvenida.
 
