@@ -8,7 +8,7 @@
 #include "embedded.h"
 #include <string.h>
 
-__attribute__((weak)) EmbeddedLavaModule embedded_lava_modules[] = {{NULL, NULL, NULL}};
+
 
 int embedded_find(const char *name, const unsigned char **data, size_t *size, int *compressed) {
     for (int i = 0; embedded_modules[i].name != NULL; i++) {

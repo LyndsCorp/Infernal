@@ -25,12 +25,23 @@
 # --------------------------------------------------------------------
 CC       := gcc
 
+# RELEASE_CLEAN=1: perfil de distribución sin rutas ni datos del equipo.
+# En release solo se usa la búsqueda estándar del compilador/sistema para libffi.
+ifeq ($(RELEASE_CLEAN),1)
+unexport LD_RUN_PATH LIBRARY_PATH PKG_CONFIG_PATH PKG_CONFIG_LIBDIR \
+         PKG_CONFIG_SYSROOT_DIR
+# CPATH y CMAKE_PREFIX_PATH SÍ se consultan abajo para localizar ffi.h
+# (un -I de compilación no deja rastro en el binario: build usa -g0 y
+# -fno-record-gcc-switches). Lo que sí se evita es anclar -L/ruta
+# personal en el enlace: ver FFI_LIBS_DEF más abajo.
+endif
+
 # --------------------------------------------------------------------
 # libffi: detección automática de cabeceras y biblioteca.
 #
 # Orden de búsqueda (gana el primero que encuentre ffi.h / libffi):
 #   1. FFI_CFLAGS / FFI_LIBS del entorno o de la línea de comandos
-#   2. Prefijos de $CMAKE_PREFIX_PATH (separados por ':') y $HOME
+#   2. Directorios de $CPATH (ffi.h directo, o su prefijo padre) y $CMAKE_PREFIX_PATH
 #      busca include/ffi.h y lib/libffi.{so,a} (también lib64 y multiarch)
 #   3. Rutas del sistema: /usr/local, /usr, /opt/local
 #   4. pkg-config libffi
@@ -41,11 +52,15 @@ CC       := gcc
 #   make FFI_CFLAGS=-I/opt/ffi/include FFI_LIBS="-L/opt/ffi/lib -lffi"
 #   make ffi-info      (muestra lo detectado)
 # --------------------------------------------------------------------
-MULTIARCH    := $(shell $(CC) -print-multiarch 2>/dev/null)
-FFI_PREFIXES := $(subst :, ,$(CMAKE_PREFIX_PATH)) $(HOME) /usr/local /usr /opt/local
+MULTIARCH := $(shell $(CC) -print-multiarch 2>/dev/null)
 
-FFI_HDR := $(firstword $(foreach p,$(FFI_PREFIXES),\
-             $(wildcard $(p)/include/ffi.h) $(wildcard $(p)/include/$(MULTIARCH)/ffi.h)))
+CPATH_DIRS     := $(subst :, ,$(CPATH))
+CPATH_PREFIXES := $(patsubst %/,%,$(dir $(CPATH_DIRS)))
+FFI_PREFIXES   := $(CPATH_PREFIXES) $(subst :, ,$(CMAKE_PREFIX_PATH)) /usr/local /usr /opt/local
+
+FFI_HDR := $(firstword $(wildcard $(CPATH_DIRS:%=%/ffi.h)) \
+             $(foreach p,$(FFI_PREFIXES),\
+               $(wildcard $(p)/include/ffi.h) $(wildcard $(p)/include/$(MULTIARCH)/ffi.h)))
 FFI_HDR_DIR := $(patsubst %/ffi.h,%,$(FFI_HDR))
 
 FFI_LIB := $(firstword $(foreach p,$(FFI_PREFIXES),\
@@ -54,14 +69,14 @@ FFI_LIB := $(firstword $(foreach p,$(FFI_PREFIXES),\
                         $(p)/lib/$(MULTIARCH)/libffi.so $(p)/lib/$(MULTIARCH)/libffi.a)))
 FFI_LIB_DIR := $(patsubst %/libffi.so,%,$(patsubst %/libffi.a,%,$(FFI_LIB)))
 
-# Solo añadimos -I/-L/rpath cuando la ruta no es de sistema (gcc ya las conoce)
 FFI_SYS_HDR := $(filter /usr/include% /usr/local/include%,$(FFI_HDR_DIR))
 FFI_SYS_LIB := $(filter /usr/lib% /usr/local/lib% /lib% /usr/lib64%,$(FFI_LIB_DIR))
 FFI_DET_CFLAGS := $(if $(FFI_HDR_DIR),$(if $(FFI_SYS_HDR),,-I$(FFI_HDR_DIR)))
-FFI_DET_LIBS   := $(if $(FFI_LIB_DIR),$(if $(FFI_SYS_LIB),,-L$(FFI_LIB_DIR) -Wl,-rpath,$(FFI_LIB_DIR))) -lffi
+# -L no incrusta la ruta en el binario (no se usa -rpath en LDFLAGS),
+# así que se permite igual en release: solo afecta al enlazador en build-time.
+FFI_DET_LIBS   := $(if $(FFI_LIB_DIR),$(if $(FFI_SYS_LIB),,-L$(FFI_LIB_DIR))) -lffi
 
 FFI_PKG_OK := $(shell pkg-config --exists libffi 2>/dev/null && echo 1)
-
 FFI_CFLAGS_DEF := $(if $(FFI_HDR_DIR),$(FFI_DET_CFLAGS),$(if $(FFI_PKG_OK),$(shell pkg-config --cflags libffi 2>/dev/null)))
 FFI_LIBS_DEF   := $(if $(FFI_LIB_DIR),$(FFI_DET_LIBS),$(if $(FFI_PKG_OK),$(shell pkg-config --libs libffi 2>/dev/null),-lffi))
 
@@ -184,9 +199,11 @@ LAVA_EMBED_SRCS   := $(wildcard $(LAVA_EMBED_DIR)/*.lava.c)
 LAVA_EMBED_SOS    := $(patsubst $(LAVA_EMBED_DIR)/%.lava.c, $(LAVA_GEN_DIR)/%.lava, $(LAVA_EMBED_SRCS))
 LAVA_EMBED_GEN    := $(LAVA_EMBED_SOS:.lava=.lava.c)
 LAVA_EMBED_OBJS   := $(LAVA_EMBED_GEN:.c=.o)
+endif
+# La tabla de módulos Lava SIEMPRE existe (vacía si no hay módulos embebidos).
+# Así embedded_lava_modules tiene una única definición fuerte en todos los perfiles.
 LAVA_EMBED_TABLE_SRC := $(BUILDDIR)/embedded_lava_table.c
 LAVA_EMBED_TABLE_OBJ := $(LAVA_EMBED_TABLE_SRC:.c=.o)
-endif
 
 # Tabla de módulos embebidos Fire+Bins (auto-generada)
 EMBED_TABLE_SRC := $(BUILDDIR)/embedded_table.c
@@ -207,9 +224,10 @@ endif
 ifneq ($(BIN_FILES),)
 ALL_OBJS += $(BIN_GEN_OBJS)
 endif
+ALL_OBJS += $(LAVA_EMBED_TABLE_OBJ)
 ifneq ($(MIN),1)
 ifneq ($(LAVA_EMBED_SRCS),)
-ALL_OBJS += $(LAVA_EMBED_OBJS) $(LAVA_EMBED_TABLE_OBJ)
+ALL_OBJS += $(LAVA_EMBED_OBJS)
 endif
 endif
 
@@ -225,11 +243,28 @@ DEPS := $(ALL_OBJS:.o=.d)
 
 all: check-tools check-ffi $(TARGET)
 
+# --------------------------------------------------------------------
+# Enlace del binario final
+# --------------------------------------------------------------------
+$(TARGET): $(ALL_OBJS)
+	@printf "$(CYAN)[LD]$(RESET)   $@\n"
+	@$(CC) $(ALL_OBJS) -o $@ $(LDFLAGS)
+
+# --------------------------------------------------------------------
+# Compilación genérica de src/*.c -> build/*.o
+# --------------------------------------------------------------------
+$(BUILDDIR)/%.o: $(SRCDIR)/%.c
+	@mkdir -p $(dir $@)
+	@printf "$(CYAN)[CC]$(RESET)   $<\n"
+	@$(CC) $(CFLAGS) $(INCDIRS) -MMD -MP -c $< -o $@
+
 min:
 	$(MAKE) MIN=1
 
 minrelease:
-	$(MAKE) MIN=1 CFLAGS='$(CFLAGS) -O2 -DNDEBUG' LDFLAGS='$(LDFLAGS) -s'
+	+$(MAKE) RELEASE_CLEAN=1 \
+		CFLAGS='-Wall -Wextra -std=c11 -D_GNU_SOURCE $$(FFI_CFLAGS) -O2 -DNDEBUG -g0 -fno-ident -fno-record-gcc-switches -ffile-prefix-map=$$(CURDIR)=. -fmacro-prefix-map=$$(CURDIR)=. -fdebug-prefix-map=$$(CURDIR)=.' \
+		LDFLAGS='$$(FFI_LIBS) -ldl -lm -rdynamic -Wl,--build-id=none -s'
 
 # --------------------------------------------------------------------
 # Comprobación de herramientas y libffi
@@ -286,18 +321,9 @@ debug:
 	$(MAKE) CFLAGS='$(CFLAGS) -DDEBUG'
 
 release:
-	$(MAKE) CFLAGS='$(CFLAGS) -O2 -DNDEBUG' LDFLAGS='$(LDFLAGS) -s'
-
-$(TARGET): $(ALL_OBJS)
-	@printf "$(CYAN)[LD]$(RESET)   $@\n"
-	@$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
-	@printf "$(GREEN)✓$(RESET) Binario generado: $(BOLD)$@$(RESET)\n"
-
-# Compilación de fuentes del proyecto
-$(BUILDDIR)/%.o: $(SRCDIR)/%.c
-	@mkdir -p $(dir $@)
-	@printf "$(CYAN)[CC]$(RESET)   $<\n"
-	@$(CC) $(CFLAGS) $(INCDIRS) -MMD -MP -c $< -o $@
+	+$(MAKE) RELEASE_CLEAN=1 \
+		CFLAGS='-Wall -Wextra -std=c11 -D_GNU_SOURCE $$(FFI_CFLAGS) -O2 -DNDEBUG -g0 -fno-ident -fno-record-gcc-switches -ffile-prefix-map=$$(CURDIR)=. -fmacro-prefix-map=$$(CURDIR)=. -fdebug-prefix-map=$$(CURDIR)=.' \
+		LDFLAGS='$$(FFI_LIBS) -ldl -lm -rdynamic -Wl,--build-id=none -s'
 
 # --------------------------------------------------------------------
 # Reglas para módulos .fire (sin comprimir)
@@ -383,6 +409,10 @@ $(LAVA_GEN_DIR)/%.o: $(LAVA_GEN_DIR)/%.c
 	@printf "$(CYAN)[CC]$(RESET)   $< $(MAGENTA)(lava-emb)$(RESET)\n"
 	@$(CC) $(CFLAGS) $(INCDIRS) -c $< -o $@
 
+endif
+endif
+
+# Tabla Lava (siempre)
 $(LAVA_EMBED_TABLE_SRC): $(LAVA_EMBED_SOS)
 	@mkdir -p $(dir $@)
 	@printf "$(BLUE)[GEN]$(RESET)  $@\n"
@@ -408,8 +438,7 @@ $(LAVA_EMBED_TABLE_SRC): $(LAVA_EMBED_SOS)
 $(LAVA_EMBED_TABLE_OBJ): $(LAVA_EMBED_TABLE_SRC)
 	@printf "$(CYAN)[CC]$(RESET)   $<\n"
 	@$(CC) $(CFLAGS) $(INCDIRS) -c $< -o $@
-endif
-endif
+
 
 # --------------------------------------------------------------------
 # Reglas para librerías Lava dev (lava/*.c -> build/lava/*.lava)
