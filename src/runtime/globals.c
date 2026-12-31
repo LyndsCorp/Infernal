@@ -253,6 +253,37 @@ void func_register_builtin(const char *name, BuiltinFunc fn) {
     func_index_insert(func_buckets, e);
 }
 
+/* Retira una función builtin concreta. Se usa para revertir el registro parcial
+ * de una librería Lava cuya inicialización termina lanzando una excepción. */
+void func_unregister_builtin(const char *name) {
+    if (!name)
+        return;
+
+    FuncEntry **link = &func_table;
+    bool removed = false;
+    while (*link) {
+        FuncEntry *entry = *link;
+        if (entry->obj && entry->obj->kind == FUNC_BUILTIN &&
+            strcmp(entry->name, name) == 0) {
+            *link = entry->next;
+            free(entry->obj);
+            free(entry->name);
+            free(entry->module);
+            free(entry);
+            removed = true;
+            break;
+        }
+        link = &entry->next;
+    }
+
+    if (!removed)
+        return;
+
+    memset(func_buckets, 0, sizeof(func_buckets));
+    for (FuncEntry *entry = func_table; entry; entry = entry->next)
+        func_index_insert(func_buckets, entry);
+}
+
 FuncObject *func_lookup(const char *name) {
     size_t bucket = func_name_hash(name) % FUNC_BUCKET_COUNT;
     for (FuncEntry *e = func_buckets[bucket]; e; e = e->hash_next)

@@ -22,6 +22,7 @@
 #include "runtime/constants.h"
 #include "runtime/error.h"
 #include "runtime/globals.h"
+#include "runtime/lava.h"
 #include "runtime/scope.h"
 #include <limits.h>
 #include <math.h>
@@ -33,6 +34,21 @@
 #include <unistd.h>
 
 #define MAX_COMMAND_OUTPUT (8u * 1024u * 1024u)
+
+static void make_runtime_import_prefix(char *out, size_t out_size, const char *name,
+                                       const char *alias) {
+    if (alias) {
+        snprintf(out, out_size, "%s", alias);
+        return;
+    }
+
+    const char *base = strrchr(name, '/');
+    base = base ? base + 1 : name;
+    snprintf(out, out_size, "%s", base);
+    char *dot = strrchr(out, '.');
+    if (dot)
+        *dot = '\0';
+}
 
 Value eval_embedded(ASTNode *expr) {
     Scope *new_scope = scope_new(current_scope, NULL);
@@ -1671,6 +1687,44 @@ void exec_stmt(ASTNode *stmt) {
             memcpy(&exception_env, &saved_env, sizeof(jmp_buf));
             exception_raised = saved_raised;
             longjmp(exception_env, 1);
+        }
+
+        /* Los imports Lava pendientes se resuelven aquí, dentro del marco
+         * de excepción de NODE_IMPORT. Un fallo se propaga al try/catch
+         * exterior en lugar de abortar el parseo completo. */
+        if (stmt->data.import.path) {
+            const char *import_path = stmt->data.import.path;
+            char tried[2048] = "";
+            int loaded = 0;
+
+            if (stmt->data.import.is_path) {
+                loaded = lava_try_import_path(import_path, stmt->data.import.alias, tried,
+                                              sizeof(tried));
+            } else {
+                char prefix[512];
+                make_runtime_import_prefix(prefix, sizeof(prefix), import_path,
+                                            stmt->data.import.alias);
+                loaded = lava_try_import(import_path, prefix, tried, sizeof(tried));
+            }
+
+            if (!loaded) {
+                if (stmt->data.import.is_path) {
+                    error(stmt->line,
+                          "No se pudo importar '%s' como módulo Lava.\n"
+                          "    Comprueba que el archivo exista, sea un ELF válido y exporte\n"
+                          "    la función infernal_lava_register().\n"
+                          "    Rutas probadas (Lava):\n%s",
+                          import_path, tried[0] ? tried : "        (ninguna)\n");
+                }
+                error(stmt->line,
+                      "No se pudo importar '%s'.\n"
+                      "    No se encontró como módulo Fire ni como librería Lava.\n"
+                      "    Rutas probadas (Lava):\n%s",
+                      import_path, tried[0] ? tried : "        (ninguna)\n");
+            }
+
+            free(stmt->data.import.path);
+            stmt->data.import.path = NULL;
         }
 
         current_scope = global_scope;

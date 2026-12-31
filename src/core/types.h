@@ -200,7 +200,7 @@ struct ASTNode {
             } for_stmt;
             struct { char *name; char **params; int *ptypes; int param_count; NodeList body; bool is_global; } func;
             struct { ASTNode *expr; int rtype; } ret;
-            struct { char *path; char *alias; NodeList module_block; ImportModule *cache; } import;
+            struct { char *path; char *alias; NodeList module_block; ImportModule *cache; bool is_path; } import;
             struct { NodeList try_block, catch_block; } try_stmt;
             struct {
                 char *name;

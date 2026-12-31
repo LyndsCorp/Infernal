@@ -1,0 +1,7 @@
+import random
+import math
+import bytes
+
+print(random.randint(1, 1))
+print(math.pi())
+print(bytes.length("hola"))

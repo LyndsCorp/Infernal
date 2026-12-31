@@ -40,6 +40,7 @@ extern FuncEntry *super_func_table;
 
 void func_register(const char *name, ASTNode *def);
 void func_register_builtin(const char *name, BuiltinFunc fn);
+void func_unregister_builtin(const char *name);
 void func_register_global(const char *name, ASTNode *def);
 FuncObject *func_lookup(const char *name);
 FuncObject *func_lookup_call(const char *name, const char *caller_module);

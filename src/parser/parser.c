@@ -157,9 +157,57 @@ static void append_cached_import(NodeList *block, int line, char *alias, ImportM
     stmt->data.import.alias = alias;
     stmt->data.import.module_block = (NodeList){0};
     stmt->data.import.cache = import_module_ref(module);
+    stmt->data.import.is_path = false;
     nodelist_add(block, stmt);
     require_statement_end("la instrucción import");
     ts_skip_newlines();
+}
+
+/* Los módulos Lava se cargan al ejecutar NODE_IMPORT, no durante el parseo.
+ * Así, un fallo de carga puede ser capturado por el try/catch que contiene
+ * la instrucción y los imports que nunca se ejecutan no producen efectos. */
+static void append_deferred_lava_import(NodeList *block, int line, char *path, char *alias,
+                                        bool is_path) {
+    ASTNode *stmt = node_create(NODE_IMPORT, line);
+    stmt->data.import.path = path;
+    stmt->data.import.alias = alias;
+    stmt->data.import.module_block = (NodeList){0};
+    stmt->data.import.cache = NULL;
+    stmt->data.import.is_path = is_path;
+    nodelist_add(block, stmt);
+    require_statement_end("la instrucción import");
+    ts_skip_newlines();
+}
+
+static bool has_lava_extension(const char *path) {
+    size_t len = path ? strlen(path) : 0;
+    return len >= 5 && strcmp(path + len - 5, ".lava") == 0;
+}
+
+static bool is_elf_file(const char *path) {
+    if (!path || !*path)
+        return false;
+    FILE *fp = fopen(path, "rb");
+    if (!fp)
+        return false;
+    unsigned char magic[4];
+    bool is_elf = fread(magic, 1, sizeof(magic), fp) == sizeof(magic) &&
+                  memcmp(magic, "\x7f" "ELF", sizeof(magic)) == 0;
+    fclose(fp);
+    return is_elf;
+}
+
+static bool is_lava_path_candidate(const char *path) {
+    if (has_lava_extension(path) || is_elf_file(path))
+        return true;
+    if (!path || !*path)
+        return false;
+    size_t len = strlen(path);
+    if (len + 5 >= PATH_MAX)
+        return false;
+    char with_extension[PATH_MAX];
+    snprintf(with_extension, sizeof(with_extension), "%s.lava", path);
+    return is_elf_file(with_extension);
 }
 
 static void make_module_prefix(char *out, size_t out_size, const char *module_name,
@@ -1551,53 +1599,22 @@ NodeList parse_block(const char *terminator) {
              * CASO A: ruta entre comillas → ruta directa.
              * ============================================================ */
             if (is_quoted_path && !use_embedded) {
-                char tried[2048] = "";
-                const char *prefix = module_alias ? module_alias : NULL;
-
-                if (lava_try_import_path(module_name, prefix, tried, sizeof(tried))) {
-                    stmt = node_create(NODE_IMPORT, t.line);
-                    stmt->data.import.path = NULL;
-                    stmt->data.import.alias = module_alias;
-                    stmt->data.import.module_block = (NodeList){0};
-                    nodelist_add(&block, stmt);
-
-                    DEBUG_INFO("parse_block: módulo Lava '%s' cargado por ruta en línea %d",
-                               module_name, stmt->line);
-                    free(module_name);
+                /* Las rutas .lava/ELF se representan en el AST y se cargan al
+                 * ejecutar NODE_IMPORT. Una ruta inexistente también se difiere:
+                 * puede estar dentro de try/catch. */
+                if (is_lava_path_candidate(module_name)) {
+                    append_deferred_lava_import(&block, t.line, (char *)module_name,
+                                                (char *)module_alias, true);
                     ts_skip_newlines();
                     continue;
                 }
 
-                /* Si la ruta termina en .lava, es explícitamente un módulo Lava:
-                 * no intentar tratarlo como .fire. Si el archivo existe pero el
-                 * intento de carga como Lava ha fallado (no es ELF, dlopen falla,
-                 * el módulo no exporta infernal_lava_register, etc.), lo correcto
-                 * es un error claro. Antes, se caía al tokenize_file() del .so
-                 * binario y el usuario veía basura binaria como "8A0A(B ...". */
-                {
-                    size_t mn_len = strlen(module_name);
-                    if (mn_len >= 5 && strcmp(module_name + mn_len - 5, ".lava") == 0) {
-                        free(module_name);
-                        free(module_alias);
-                        error(t.line,
-                              "No se pudo importar '%s' como módulo Lava.\n"
-                              "    El archivo existe, pero no se pudo cargar como librería Lava.\n"
-                              "    Comprueba que esté compilado como .so con -shared -fPIC y que\n"
-                              "    exporte la función infernal_lava_register().\n"
-                              "    Rutas probadas (Lava):\n%s",
-                              nt.lexeme, tried[0] ? tried : "        (ninguna)\n");
-                    }
-                }
-
                 FILE *fp = fopen(module_name, "r");
                 if (!fp) {
-                    free(module_name);
-                    free(module_alias);
-                    error(t.line,
-                          "No se pudo importar '%s'.\n"
-                          "    No existe como librería Lava ni como archivo .fire legible.\n"
-                          "    Rutas probadas (Lava):\n%s",
-                          nt.lexeme, tried[0] ? tried : "        (ninguna)\n");
+                    append_deferred_lava_import(&block, t.line, (char *)module_name,
+                                                (char *)module_alias, true);
+                    ts_skip_newlines();
+                    continue;
                 }
 
                 module_cache_path = realpath(module_name, NULL);
@@ -1695,54 +1712,13 @@ NodeList parse_block(const char *terminator) {
                     tokenize_file(fire_fp);
                     fclose(fire_fp);
                 } else {
-                    /* No hay .fire: probar Lava. Prefijo por defecto =
-                     * basename sin extensión (o el alias, si se dio). */
-                    char prefix_buf[PATH_MAX];
-                    const char *base = module_name;
-                    const char *slash = strrchr(module_name, '/');
-                    if (slash)
-                        base = slash + 1;
-                    snprintf(prefix_buf, sizeof(prefix_buf), "%s", base);
-                    char *dot = strrchr(prefix_buf, '.');
-                    if (dot)
-                        *dot = '\0';
-
-                    const char *prefix = module_alias ? module_alias : prefix_buf;
-                    char tried[2048] = "";
-
-                    if (lava_try_import(module_name, prefix, tried, sizeof(tried))) {
-                        stmt = node_create(NODE_IMPORT, t.line);
-                        stmt->data.import.path = NULL;
-                        stmt->data.import.alias = module_alias;
-                        stmt->data.import.module_block = (NodeList){0};
-                        stmt->data.import.cache = NULL;
-                        nodelist_add(&block, stmt);
-
-                        DEBUG_INFO("parse_block: módulo Lava '%s' cargado en línea %d", prefix,
-                                   stmt->line);
-                        free(module_name);
-                        ts_skip_newlines();
-                        continue;
-                    }
-
-                    /* Error completo con TODAS las rutas probadas. */
-                    const char *fire_local_msg =
-                        (fire_local[0] != '\0') ? fire_local : "(HOME no definido)";
-                    const char *fire_global_msg =
-                        (fire_global[0] != '\0') ? fire_global : "(ruta global no construida)";
-
-                    free(module_name);
-                    free(module_alias);
-                    error(t.line,
-                          "No se pudo importar '%s'.\n"
-                          "    Ni es un módulo Fire ni una librería Lava. Si quieres usar una ruta "
-                          "relativa al script, tienes que poner la ruta entre comillas.\n\n"
-                          "    Rutas probadas como Fire:\n"
-                          "        %s\n"
-                          "        %s\n"
-                          "    Rutas probadas como Lava:\n%s",
-                          nt.lexeme, fire_local_msg, fire_global_msg,
-                          tried[0] ? tried : "        (ninguna)\n");
+                    /* No hay Fire: dejamos el import Lava pendiente para que
+                     * su carga y sus errores ocurran durante la ejecución, donde
+                     * un try/catch puede capturarlos. */
+                    append_deferred_lava_import(&block, t.line, (char *)module_name,
+                                                (char *)module_alias, false);
+                    ts_skip_newlines();
+                    continue;
                 }
             }
 
@@ -1827,6 +1803,7 @@ NodeList parse_block(const char *terminator) {
                 stmt->data.import.alias = module_alias;
                 stmt->data.import.module_block = (NodeList){0};
                 stmt->data.import.cache = import_module_ref(module);
+                stmt->data.import.is_path = false;
                 nodelist_add(&block, stmt);
                 DEBUG_INFO("parse_block: añadido NODE_IMPORT en línea %d", stmt->line);
                 ts_skip_newlines();

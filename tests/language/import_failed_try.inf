@@ -1,0 +1,15 @@
+try
+    import infernal_module_that_does_not_exist
+    print("no debería llegar aquí")
+catch
+    print("import capturado")
+fi
+
+try
+    import "infernal_missing_path.lava" as missing
+    print("no debería llegar aquí")
+catch
+    print("ruta capturada")
+fi
+
+print("la ejecución continúa")

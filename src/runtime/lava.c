@@ -75,6 +75,7 @@ typedef Value lava_map;
 typedef struct LavaEntry {
     char *name;
     char *module_path;
+    char *qualified_name;
     void (*target_fn)(void);
     char *signature;
     int nargs;
@@ -89,6 +90,7 @@ typedef struct LavaHandle {
     char *path;
     char *prefix;
     void *handle;
+    int backing_fd; /* descriptor memfd: mantiene única la ruta /proc/self/fd/N */
     bool loaded;
     struct LavaHandle *next;
 } LavaHandle;
@@ -1212,6 +1214,7 @@ int lava_register_fn(const char *name, void (*fn)(void), const char *sig) {
     if (ffi_prep_cif(&e->cif, FFI_DEFAULT_ABI, (unsigned)nargs, &ffi_type_void, types) != FFI_OK) {
         free(e->arg_types);
         free(e->name);
+        free(e->qualified_name);
         free(e->signature);
         free(e->module_path);
         free(e);
@@ -1225,12 +1228,14 @@ int lava_register_fn(const char *name, void (*fn)(void), const char *sig) {
     if (!prefixed) {
         free(e->arg_types);
         free(e->name);
+        free(e->qualified_name);
         free(e->signature);
         free(e->module_path);
         free(e);
         error(0, "Lava: memoria insuficiente para registrar '%s'", name);
     }
     snprintf(prefixed, plen, "%s.%s", g_loading_prefix, name);
+    e->qualified_name = prefixed;
 
     int slot = g_slot_count++;
     g_slots[slot] = e;
@@ -1239,8 +1244,7 @@ int lava_register_fn(const char *name, void (*fn)(void), const char *sig) {
     Value (*thunk)(int, Value *) = lava_thunk_table[slot];
 
     /* Solo se registra el nombre con prefijo; el nombre desnudo no se expone. */
-    func_register_builtin(prefixed, thunk);
-    free(prefixed);
+    func_register_builtin(e->qualified_name, thunk);
     return 0;
 }
 
@@ -1502,9 +1506,12 @@ static Value lava_dispatch(int slot, int argc, Value *args) {
  * Si algo falla, hace dlclose(h) y devuelve 0. Si reg() lanza un error
  * via longjmp, se restaura el estado de carga y se re-propaga.
  */
-static int lava_init_handle(void *h, const char *display_path, const char *prefix) {
+static int lava_init_handle(void *h, const char *display_path, const char *prefix,
+                            int backing_fd) {
     if (lava_module_loaded(display_path, prefix)) {
         dlclose(h);
+        if (backing_fd >= 0)
+            close(backing_fd);
         return 1;
     }
 
@@ -1515,12 +1522,16 @@ static int lava_init_handle(void *h, const char *display_path, const char *prefi
                 "(¿olvidaste LAVA_MODULE?)\n",
                 display_path);
         dlclose(h);
+        if (backing_fd >= 0)
+            close(backing_fd);
         return 0;
     }
 
     LavaHandle *entry = calloc(1, sizeof(LavaHandle));
     if (!entry) {
         dlclose(h);
+        if (backing_fd >= 0)
+            close(backing_fd);
         error(0, "Lava: memoria insuficiente al registrar el módulo '%s'", display_path);
     }
     entry->path = lava_canonical_path(display_path);
@@ -1530,9 +1541,12 @@ static int lava_init_handle(void *h, const char *display_path, const char *prefi
         free(entry->prefix);
         free(entry);
         dlclose(h);
+        if (backing_fd >= 0)
+            close(backing_fd);
         error(0, "Lava: memoria insuficiente al registrar el módulo '%s'", display_path);
     }
     entry->handle = h;
+    entry->backing_fd = backing_fd;
     entry->next = g_handles;
     g_handles = entry;
 
@@ -1549,9 +1563,41 @@ static int lava_init_handle(void *h, const char *display_path, const char *prefi
     memcpy(&saved_env, &exception_env, sizeof(jmp_buf));
     int saved_raised = exception_raised;
 
+    int slot_start = g_slot_count;
     if (setjmp(exception_env) != 0) {
+        int slot_end = g_slot_count;
+
+        /* Deshacer únicamente las funciones que registró este módulo. */
+        for (int i = slot_start; i < slot_end; i++) {
+            LavaEntry *loaded_entry = g_slots[i];
+            if (!loaded_entry)
+                continue;
+            func_unregister_builtin(loaded_entry->qualified_name);
+            free(loaded_entry->name);
+            free(loaded_entry->module_path);
+            free(loaded_entry->qualified_name);
+            free(loaded_entry->signature);
+            free(loaded_entry->arg_types);
+            free(loaded_entry);
+            g_slots[i] = NULL;
+        }
+        g_slot_count = slot_start;
+
+        LavaHandle **link = &g_handles;
+        while (*link && *link != entry)
+            link = &(*link)->next;
+        if (*link == entry)
+            *link = entry->next;
+
         g_loading_module_path = saved_path;
         g_loading_prefix = saved_prefix;
+        dlclose(h);
+        if (backing_fd >= 0)
+            close(backing_fd);
+        free(entry->path);
+        free(entry->prefix);
+        free(entry);
+
         memcpy(&exception_env, &saved_env, sizeof(jmp_buf));
         exception_raised = saved_raised;
         longjmp(exception_env, 1);
@@ -1591,7 +1637,7 @@ static int lava_load_from_path(const char *path, const char *prefix) {
         fprintf(stderr, "Lava: dlopen('%s') falló: %s\n", dl_path, dlerror());
         return 0;
     }
-    return lava_init_handle(h, path, prefix);
+    return lava_init_handle(h, path, prefix, -1);
 }
 
 /*
@@ -1599,9 +1645,9 @@ static int lava_load_from_path(const char *path, const char *prefix) {
  *
  * En Linux usamos memfd_create() + /proc/self/fd/N para evitar escribir
  * NUNCA a disco: el kernel respalda el contenido en memoria anónima y
- * expone un "archivo" virtual que dlopen() puede mapear. Cerramos el fd
- * en cuanto dlopen() devuelve: el .so queda mapeado y el fd deja de ser
- * necesario.
+ * expone un "archivo" virtual que dlopen() puede mapear. Mantenemos el fd
+ * abierto hasta descargar el módulo para que cada /proc/self/fd/N sea una
+ * ruta única y glibc no reutilice accidentalmente el módulo anterior.
  *
  * En otros sistemas (macOS, BSD) caemos a un tempfile efímero en /tmp
  * que se desenlaza inmediatamente después de dlopen() para que el
@@ -1634,14 +1680,15 @@ static int lava_load_from_memory(const unsigned char *data, size_t len, const ch
             char path[64];
             snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
             void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-            /* El .so ya está mapeado; el fd puede cerrarse ya. */
-            close(fd);
-
             if (h) {
-                return lava_init_handle(h, display, prefix);
+                /* Mantener abierto el fd hace que el siguiente memfd reciba
+                 * otro número. Si se cerrase aquí, glibc podría reutilizar
+                 * /proc/self/fd/3 y dlopen devolvería el módulo anterior. */
+                return lava_init_handle(h, display, prefix, fd);
             }
 
             fprintf(stderr, "Lava: dlopen('%s') desde memoria falló: %s\n", path, dlerror());
+            close(fd);
             return 0;
         }
 
@@ -1671,7 +1718,7 @@ static int lava_load_from_memory(const unsigned char *data, size_t len, const ch
     close(fallback_fd);
 
     void *h = dlopen(tmpl, RTLD_NOW | RTLD_LOCAL);
-    int ok = h ? lava_init_handle(h, display, prefix) : 0;
+    int ok = h ? lava_init_handle(h, display, prefix, -1) : 0;
     if (!h)
         fprintf(stderr, "Lava: dlopen('%s') desde memoria falló: %s\n", display, dlerror());
     /* El .so ya está mapeado en memoria; el archivo puede borrarse. */
@@ -1814,6 +1861,8 @@ void lava_cleanup(void) {
         g_handles = h->next;
         if (h->handle)
             dlclose(h->handle);
+        if (h->backing_fd >= 0)
+            close(h->backing_fd);
         free(h->path);
         free(h->prefix);
         free(h);
@@ -1823,6 +1872,7 @@ void lava_cleanup(void) {
         if (!e)
             continue;
         free(e->name);
+        free(e->qualified_name);
         free(e->signature);
         free(e->module_path);
         free(e->arg_types);
